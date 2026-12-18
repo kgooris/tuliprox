@@ -15,6 +15,7 @@ const PLAYLIST_EXPLORER: &str = "playlist_explorer";
 const PLAYLIST_EPG: &str = "playlist_epg";
 const RBAC: &str = "rbac";
 const SOURCE_EDITOR: &str = "source_editor";
+const TEMPLATES: &str = "templates";
 
 #[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
 pub enum ViewType {
@@ -24,6 +25,7 @@ pub enum ViewType {
     Users,
     Config,
     SourceEditor,
+    Templates,
     PlaylistUpdate,
     PlaylistSettings,
     PlaylistExplorer,
@@ -42,6 +44,7 @@ impl FromStr for ViewType {
             USERS => Ok(ViewType::Users),
             CONFIG => Ok(ViewType::Config),
             SOURCE_EDITOR => Ok(ViewType::SourceEditor),
+            TEMPLATES => Ok(ViewType::Templates),
             PLAYLIST_UPDATE => Ok(ViewType::PlaylistUpdate),
             PLAYLIST_SETTINGS_LOWER | PLAYLIST_SETTINGS_SNAKE | PLAYLIST_EDITOR_LEGACY => {
                 Ok(ViewType::PlaylistSettings)
@@ -63,6 +66,7 @@ impl fmt::Display for ViewType {
             ViewType::Users => USERS,
             ViewType::Config => CONFIG,
             ViewType::SourceEditor => SOURCE_EDITOR,
+            ViewType::Templates => TEMPLATES,
             ViewType::PlaylistUpdate => PLAYLIST_UPDATE,
             ViewType::PlaylistSettings => PLAYLIST_SETTINGS,
             ViewType::PlaylistExplorer => PLAYLIST_EXPLORER,

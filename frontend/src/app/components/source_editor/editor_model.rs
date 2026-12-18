@@ -164,6 +164,8 @@ pub struct SourceEditorContext {
     pub on_form_change: Callback<(BlockId, BlockInstance)>,
     pub edit_mode: UseStateHandle<EditMode>,
     pub allow_write: bool,
+    /// opens the channel mapper of a saved target
+    pub on_mapper: Option<Callback<String>>,
 }
 
 impl PartialEq for SourceEditorContext {

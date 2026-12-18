@@ -3,7 +3,7 @@ use crate::{
         components::{
             config::ConfigView, loading_indicator::BusyIndicator, theme::Theme, AppIcon, DashboardView, EpgView,
             IconButton, InputRow, NoAccess, Panel, ParticleFlowBackground, PlaylistExplorerView, PlaylistSettingsView,
-            PlaylistUpdateView, RbacView, Setup, Sidebar, SourceEditor, StatsView, StreamsView, ThemePicker,
+            PlaylistUpdateView, RbacView, Setup, Sidebar, SourceEditor, StatsView, TemplatesView, StreamsView, ThemePicker,
             ToastrView, UserlistView, WebsocketStatus,
         },
         context::{ConfigContext, PlaylistContext, StatusContext},
@@ -298,6 +298,11 @@ pub fn Home() -> Html {
                                        { html_if!(can_read_sources, {
                                        <Panel class="tp__full-width tp__full-height" value={ViewType::SourceEditor.to_string()} active={view_visible.to_string()}>
                                           <SourceEditor/>
+                                       </Panel>
+                                       })}
+                                       { html_if!(can_read_sources, {
+                                       <Panel class="tp__full-width tp__full-height" value={ViewType::Templates.to_string()} active={view_visible.to_string()}>
+                                          <TemplatesView/>
                                        </Panel>
                                        })}
                                        { html_if!(can_write_playlist, {

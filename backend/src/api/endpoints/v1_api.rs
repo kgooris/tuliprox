@@ -5,7 +5,7 @@ use crate::{
             download_api, extract_accept_header::ExtractAcceptHeader, library_api::library_api_register,
             rbac_api::rbac_api_register,
             user_api::user_api_register, v1_api_config::v1_api_config_register,
-            v1_api_config::v1_api_config_register_with_permissions, v1_api_playlist::{
+            v1_api_config::v1_api_config_register_with_permissions, v1_api_filter, v1_api_mapper, v1_api_templates, v1_api_playlist::{
                 v1_api_playlist_register_public,
                 v1_api_playlist_register_protected,
                 v1_api_playlist_register_with_permissions,
@@ -137,6 +137,11 @@ pub fn v1_api_register(
             .merge(system_read.layer(permission_layer!(app_state, Permission::SystemRead)))
             .merge(system_write.layer(permission_layer!(app_state, Permission::SystemWrite)))
             .merge(v1_api_config_register_with_permissions(app_state))
+            .merge(v1_api_mapper::read_routes().layer(permission_layer!(app_state, Permission::SourceRead)))
+            .merge(v1_api_filter::write_routes().layer(permission_layer!(app_state, Permission::SourceRead)))
+            .merge(v1_api_templates::read_routes().layer(permission_layer!(app_state, Permission::SourceRead)))
+            .merge(v1_api_templates::write_routes().layer(permission_layer!(app_state, Permission::SourceWrite)))
+            .merge(v1_api_mapper::write_routes().layer(permission_layer!(app_state, Permission::SourceWrite)))
             .merge(v1_api_user_register_with_permissions(axum::routing::Router::new(), app_state))
             .merge(v1_api_playlist_register_with_permissions(axum::routing::Router::new(), app_state))
             .merge(library_api_register(axum::routing::Router::new(), Some(app_state)))
@@ -146,6 +151,11 @@ pub fn v1_api_register(
             .merge(system_read)
             .merge(system_write)
             .merge(v1_api_config_register(axum::routing::Router::new()))
+            .merge(v1_api_mapper::read_routes())
+            .merge(v1_api_filter::write_routes())
+            .merge(v1_api_templates::read_routes())
+            .merge(v1_api_templates::write_routes())
+            .merge(v1_api_mapper::write_routes())
             .merge(v1_api_user_register(axum::routing::Router::new()))
             .merge(v1_api_playlist_register_protected(axum::routing::Router::new()))
             .merge(library_api_register(axum::routing::Router::new(), None));

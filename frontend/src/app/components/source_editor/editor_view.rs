@@ -2,7 +2,7 @@ use crate::{
     app::{
         components::{
             can_connect, source_editor::layout::layout, Block, BlockId, BlockInstance, BlockType, BlockView,
-            Connection, EditMode, InputRow, PortStatus, SourceEditorContext, SourceEditorForm, SourceEditorSidebar,
+            Connection, EditMode, InputRow, MapperView, PortStatus, SourceEditorContext, SourceEditorForm, SourceEditorSidebar,
             TextButton, BLOCK_HEADER_HEIGHT, BLOCK_HEIGHT, BLOCK_PORT_HEIGHT, BLOCK_WIDTH,
         },
         ConfigContext, PlaylistContext,
@@ -1802,6 +1802,16 @@ pub fn SourceEditor(props: &SourceEditorProps) -> Html {
     };
 
     let edit_mode = use_state(|| EditMode::Inactive);
+    // target whose channel mapper is open
+    let mapper_target = use_state(|| None::<String>);
+    let handle_mapper_open = {
+        let mapper_target = mapper_target.clone();
+        Callback::from(move |name: String| mapper_target.set(Some(name)))
+    };
+    let handle_mapper_close = {
+        let mapper_target = mapper_target.clone();
+        Callback::from(move |()| mapper_target.set(None))
+    };
 
     let handle_block_edit = {
         let edit_mode_set = edit_mode.clone();
@@ -1819,6 +1829,7 @@ pub fn SourceEditor(props: &SourceEditorProps) -> Html {
         on_form_change: form_changed,
         edit_mode: edit_mode.clone(),
         allow_write: can_write_sources,
+        on_mapper: (!is_local_mode && can_write_sources).then(|| handle_mapper_open.clone()),
     };
 
     let edited_block_id = match *edit_mode {
@@ -1879,6 +1890,9 @@ pub fn SourceEditor(props: &SourceEditorProps) -> Html {
     html! {
         <ContextProvider<SourceEditorContext> context={editor_context}>
         <div class={classes!("tp__source-editor", if *is_mobile { "mobile" } else { "" })}>
+            if let Some(name) = (*mapper_target).clone() {
+                <MapperView key={name.clone()} target={name.clone()} on_close={handle_mapper_close.clone()} />
+            }
             <div class="tp__source-editor__header tp__config-view__header">
                 <h1>{ translate.t(LABEL_SOURCE_EDITOR) } </h1>
                 <div class="tp__config-view__header-tools">

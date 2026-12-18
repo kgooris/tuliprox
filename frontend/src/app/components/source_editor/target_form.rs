@@ -1,7 +1,7 @@
 use crate::{
     app::components::{
         config::HasFormData, select::Select, BlockId, BlockInstance, Card, ClusterFlagsInput, ClusterFlagsInputMode,
-        DropDownOption, DropDownSelection, EditMode, FilterInput, IconButton, Panel, SourceEditorContext, TextButton,
+        DropDownOption, DropDownSelection, EditMode, FilterBuilderField, IconButton, Panel, SourceEditorContext, TextButton,
     },
     config_field, config_field_bool, config_field_child, config_field_custom, edit_field_bool, edit_field_list_option,
     edit_field_text, generate_form_reducer,
@@ -10,7 +10,7 @@ use crate::{
 use shared::{
     error::TuliproxError,
     info_err_res,
-    model::{ClusterFlags, ConfigTargetDto, ConfigTargetOptions, ProcessingOrder},
+    model::{ClusterFlags, ConfigSortDto, ConfigTargetDto, ConfigTargetOptions, ProcessingOrder},
 };
 use std::{fmt::Display, rc::Rc, str::FromStr};
 use yew::{
@@ -89,6 +89,7 @@ generate_form_reducer!(
         Name => name: String,
         ProcessingOrder => processing_order: ProcessingOrder,
         Filter => filter: String,
+        Sort => sort: Option<ConfigSortDto>,
         Mapping => mapping: Option<Vec<String>>,
         Watch => watch: Option<Vec<String>>,
         UseMemoryCache => use_memory_cache: bool,
@@ -235,7 +236,7 @@ pub fn ConfigTargetView(props: &ConfigTargetViewProps) -> Html {
                 { edit_field_text!(target_form_state, translate.t(LABEL_NAME), name, ConfigTargetFormAction::Name) }
                 { config_field_child!(translate.t(LABEL_FILTER), "TARGET_FORM.FILTER", {
                        html! {
-                            <FilterInput filter={target_form_state_2.form.filter.clone()} on_change={Callback::from(move |new_filter: Option<String>| {
+                            <FilterBuilderField filter={target_form_state_2.form.filter.clone()} sort={target_form_state_2.form.sort.clone()} on_sort_change={{ let s = target_form_state_2.clone(); Callback::from(move |sort: Option<ConfigSortDto>| s.dispatch(ConfigTargetFormAction::Sort(sort))) }} target={props.target.as_ref().map(|t| t.name.to_string()).filter(|n| !n.is_empty())} on_change={Callback::from(move |new_filter: Option<String>| {
                                 target_form_state_2.dispatch(ConfigTargetFormAction::Filter(new_filter.unwrap_or_default()));
                             })} />
                        }
@@ -319,6 +320,19 @@ pub fn ConfigTargetView(props: &ConfigTargetViewProps) -> Html {
         })
     };
 
+    // the mapper works on the saved target, so it opens from the name the block has now
+    let handle_open_mapper = source_editor_ctx
+        .on_mapper
+        .clone()
+        .zip(props.target.as_ref().map(|t| t.name.to_string()).filter(|name| !name.is_empty()))
+        .map(|(open, name)| {
+            let source_editor_ctx = source_editor_ctx.clone();
+            Callback::from(move |_: String| {
+                source_editor_ctx.edit_mode.set(EditMode::Inactive);
+                open.emit(name.clone());
+            })
+        });
+
     html! {
     <div class="tp__source-editor-form tp__config-view-page">
          <div class="tp__source-editor-form_toolbar tp__form-page__toolbar">
@@ -326,6 +340,12 @@ pub fn ConfigTargetView(props: &ConfigTargetViewProps) -> Html {
             icon="Cancel"
             title={ translate.t("LABEL.CANCEL")}
             onclick={handle_cancel}></TextButton>
+         if let Some(open_mapper) = handle_open_mapper.clone() {
+             <TextButton class="secondary" name="open_mapper"
+                icon="Options"
+                title={ translate.t("MAPPER.BUTTON")}
+                onclick={open_mapper}></TextButton>
+         }
          if props.allow_write {
              <TextButton class="primary" name="apply_input"
                 icon="Accept"

@@ -15,6 +15,7 @@
 mod modules;
 
 include_modules!();
+mod mapper;
 
 use crate::{
     auth::generate_password,

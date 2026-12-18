@@ -158,6 +158,9 @@ pub fn Sidebar(props: &SidebarProps) -> Html {
                       {html_if!(auth.has_permission(Permission::SourceRead), {
                           <MenuItem class={if *active_menu == ViewType::SourceEditor { "active" } else {""}} icon="SourceEditor" name={ViewType::SourceEditor.to_string()} label={translate.t("LABEL.SOURCE_EDITOR")}  onclick={&handle_menu_click}></MenuItem>
                       })}
+                      {html_if!(auth.has_permission(Permission::SourceRead), {
+                          <MenuItem class={if *active_menu == ViewType::Templates { "active" } else {""}} icon="Regexp" name={ViewType::Templates.to_string()} label={translate.t("LABEL.TEMPLATES")}  onclick={&handle_menu_click}></MenuItem>
+                      })}
                     </CollapsePanel>
                 }
             )}
@@ -212,6 +215,9 @@ pub fn Sidebar(props: &SidebarProps) -> Html {
             })}
             {html_if!(auth.has_permission(Permission::SourceRead), {
                 <IconButton class={format!("tp__app-sidebar-menu--{}{}", ViewType::SourceEditor, if *active_menu == ViewType::SourceEditor { " active" } else {""})} icon="SourceEditor" name={ViewType::SourceEditor.to_string()} onclick={&handle_menu_click}></IconButton>
+            })}
+            {html_if!(auth.has_permission(Permission::SourceRead), {
+                <IconButton class={format!("tp__app-sidebar-menu--{}{}", ViewType::Templates, if *active_menu == ViewType::Templates { " active" } else {""})} icon="Regexp" name={ViewType::Templates.to_string()} onclick={&handle_menu_click}></IconButton>
             })}
             {html_if!(
                 auth.has_any_permissions(Permission::PlaylistRead | Permission::PlaylistWrite | Permission::EpgRead),

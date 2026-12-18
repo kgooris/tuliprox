@@ -1,5 +1,6 @@
 mod active_user_connection_change;
 mod auth;
+mod channel_mapper;
 mod cluster_flags;
 mod config;
 mod epg;
@@ -35,6 +36,7 @@ mod web_socket;
 mod xtream;
 pub mod xtream_const;
 
+pub use self::channel_mapper::*;
 pub use self::{
     active_user_connection_change::*, auth::*, cluster_flags::*, config::*, epg::*, epg_request::*, ip_check::*,
     item_field::*, library_request::*, mapping::*, media_properties::*, messaging::*, playlist::*,

@@ -1,10 +1,13 @@
-use crate::services::{get_base_href, request_post, Encoding};
+use crate::{
+    error::Error,
+    services::{get_base_href, request_get, request_post, Encoding},
+};
 use futures::join;
 use indexmap::IndexMap;
 use log::error;
 use shared::{
     model::{
-        EpgChannel, EpgTv, PlaylistEpgRequest, PlaylistRequest, PlaylistUrlResolveRequest, SeriesStreamProperties,
+        EpgChannel, EpgTv, FilterCheckRequestDto, FilterCheckResultDto, FilterMatchGroupDto, FilterMatchesRequestDto, MapperGroupDto, TemplateEditDto, TemplateListDto, MapperSaveDto, MapperStateDto, PlaylistEpgRequest, PlaylistRequest, PlaylistUrlResolveRequest, SeriesStreamProperties,
         UiPlaylistCategories, UiPlaylistGroup, UiPlaylistItem, XtreamCluster, XtreamSeriesInfoDoc,
     },
     utils::concat_path_leading_slash,
@@ -12,6 +15,8 @@ use shared::{
 use std::rc::Rc;
 
 pub struct PlaylistService {
+    mapper_api_path: String,
+    api_base: String,
     target_update_api_path: String,
     playlist_api_live_path: String,
     playlist_api_vod_path: String,
@@ -29,6 +34,8 @@ impl PlaylistService {
     pub fn new() -> Self {
         let base_href = get_base_href();
         Self {
+            mapper_api_path: concat_path_leading_slash(&base_href, "api/v1/mapper"),
+            api_base: concat_path_leading_slash(&base_href, "api/v1"),
             target_update_api_path: concat_path_leading_slash(&base_href, "api/v1/playlist/update"),
             playlist_api_live_path: concat_path_leading_slash(&base_href, "api/v1/playlist/live"),
             playlist_api_vod_path: concat_path_leading_slash(&base_href, "api/v1/playlist/vod"),
@@ -39,6 +46,77 @@ impl PlaylistService {
             playlist_api_episode_info_path: concat_path_leading_slash(&base_href, "api/v1/playlist/series/episode"),
         }
     }
+    fn mapper_path(&self, target: &str) -> String {
+        format!("{}/{}", self.mapper_api_path, String::from(web_sys::js_sys::encode_uri_component(target)))
+    }
+
+    /// Counts of filter texts on the stored channels of the inputs (empty: all inputs).
+    pub async fn check_filters(&self, target: Option<String>, filters: Vec<String>) -> Result<FilterCheckResultDto, Error> {
+        request_post::<FilterCheckRequestDto, FilterCheckResultDto>(
+            &format!("{}/filter-check", self.api_base),
+            FilterCheckRequestDto { target, filters },
+            None,
+            None,
+        )
+        .await?
+        .ok_or(Error::RequestError)
+    }
+
+    /// The groups and channels a filter selects from the stored channels.
+    pub async fn filter_matches(&self, target: Option<String>, filter: String) -> Result<Vec<FilterMatchGroupDto>, Error> {
+        request_post::<FilterMatchesRequestDto, Vec<FilterMatchGroupDto>>(
+            &format!("{}/filter-matches", self.api_base),
+            FilterMatchesRequestDto { target, filter },
+            None,
+            None,
+        )
+        .await?
+        .ok_or(Error::RequestError)
+    }
+
+    pub async fn get_templates(&self) -> Result<TemplateListDto, Error> {
+        request_get::<TemplateListDto>(&format!("{}/templates", self.api_base), None, None).await?.ok_or(Error::RequestError)
+    }
+
+    pub async fn edit_templates(&self, edit: TemplateEditDto) -> Result<TemplateListDto, Error> {
+        request_post::<TemplateEditDto, TemplateListDto>(&format!("{}/templates", self.api_base), edit, None, None)
+            .await?
+            .ok_or(Error::RequestError)
+    }
+
+    pub async fn get_mapper(&self, target: &str) -> Result<MapperStateDto, Error> {
+        request_get::<MapperStateDto>(&self.mapper_path(target), None, None).await?.ok_or(Error::RequestError)
+    }
+
+    pub async fn save_mapper(
+        &self,
+        target: &str,
+        revision: String,
+        groups: Vec<MapperGroupDto>,
+    ) -> Result<MapperStateDto, Error> {
+        request_post::<MapperSaveDto, MapperStateDto>(
+            &self.mapper_path(target),
+            MapperSaveDto { revision, groups },
+            None,
+            None,
+        )
+        .await?
+        .ok_or(Error::RequestError)
+    }
+
+    /// Channels of an input as stored by the last playlist update.
+    pub async fn get_input_live_channels(&self, input_id: u16) -> Result<Vec<UiPlaylistItem>, Error> {
+        let request = PlaylistRequest::Input(input_id);
+        request_post::<&PlaylistRequest, Vec<UiPlaylistItem>>(
+            &self.playlist_api_live_path,
+            &request,
+            None,
+            Some(Encoding::Cbor),
+        )
+        .await
+        .map(Option::unwrap_or_default)
+    }
+
     pub async fn update_targets(&self, targets: &[&str]) -> bool {
         request_post::<&[&str], ()>(&self.target_update_api_path, targets, None, None)
             .await
