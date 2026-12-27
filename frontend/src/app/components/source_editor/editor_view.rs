@@ -6,7 +6,8 @@ use crate::{
             can_connect, plugin_block_label, plugin_issue_text, plugin_ref_issue,
             source_editor::layout::{layout, plugin_tile_origin},
             target_is_music_only, target_media_kind, use_plugin_ui, AutoUnlinkedOutput, Block, BlockId, BlockInstance,
-            BlockSpec, BlockType, BlockView, Connection, EditMode, InputRow, PluginTileKind, PluginTileView,
+            BlockSpec, BlockType, BlockView, Connection, EditMode, FilterJump, FilterRequest, InputRow, PluginTileKind,
+            PluginTileView,
             PortStatus, SourceEditorContext, SourceEditorForm, SourceEditorSidebar, SubsonicApiHint, TargetMediaKind,
             TextButton, BLOCK_HEADER_HEIGHT, BLOCK_HEIGHT, BLOCK_PORT_HEIGHT, BLOCK_WIDTH, TOAST_IPTV_AUTO_UNLINKED,
             TOAST_MULTIPLE_SUBSONIC_AUTO_UNLINKED, TOAST_SUBSONIC_AUTO_UNLINKED,
@@ -1055,6 +1056,17 @@ pub fn SourceEditor(props: &SourceEditorProps) -> Html {
         });
     }
 
+    // another screen asks this before it opens a filter
+    let jump = use_context::<FilterJump>();
+    let has_unsaved: Rc<dyn Fn() -> bool> = {
+        let (edited, saved) = (edit_revision.clone(), saved_edit_revision.clone());
+        Rc::new(move || *edited.borrow() != *saved.borrow())
+    };
+    if let Some(jump) = jump.as_ref().filter(|_| !is_local_mode) {
+        let has_unsaved = has_unsaved.clone();
+        *jump.unsaved_sources.borrow_mut() = Box::new(move || has_unsaved());
+    }
+
     let emit_sources_change = {
         let on_sources_change = props.on_sources_change.clone();
         let editor_state_ref = editor_state_ref.clone();
@@ -1445,7 +1457,8 @@ pub fn SourceEditor(props: &SourceEditorProps) -> Html {
         })
     };
 
-    let handle_save = {
+    // `then` runs when the sources are saved
+    let save_then = {
         let config_ctx = config_ctx.clone();
         let editor_state_ref = editor_state_ref.clone();
         let services = services.clone();
@@ -1454,7 +1467,7 @@ pub fn SourceEditor(props: &SourceEditorProps) -> Html {
         let edit_revision = edit_revision.clone();
         let saved_edit_revision = saved_edit_revision.clone();
         let source_revision = source_revision.clone();
-        Callback::from(move |()| {
+        Callback::from(move |then: Callback<()>| {
             let base_sources = config_ctx.config.as_ref().map(|c| c.sources.clone()).unwrap_or_default();
             let editor_state = editor_state_ref.borrow();
             let sources_config = editor_state_to_sources_config(&base_sources, &editor_state);
@@ -1485,6 +1498,7 @@ pub fn SourceEditor(props: &SourceEditorProps) -> Html {
                             is_dirty.set(false);
                         }
                         services.toastr.success(translate.t("MESSAGES.SAVE.SOURCES_CONFIG.SUCCESS"));
+                        then.emit(());
                     }
                     Err(err) => services.toastr.error(err.to_string()),
                 }
@@ -1494,7 +1508,7 @@ pub fn SourceEditor(props: &SourceEditorProps) -> Html {
 
     let perform_confirm_save = {
         let confirm = dialog.clone();
-        let on_save = handle_save.clone();
+        let on_save = save_then.clone();
         let translator = translate.clone();
         Callback::from(move |()| {
             let confirm = confirm.clone();
@@ -1503,7 +1517,7 @@ pub fn SourceEditor(props: &SourceEditorProps) -> Html {
             spawn_local(async move {
                 let result = confirm.confirm(&translator.t("MESSAGES.CONFIRM_SOURCES_SAVE")).await;
                 if result == DialogResult::Ok {
-                    on_save.emit(());
+                    on_save.emit(Callback::noop());
                 }
             });
         })
@@ -2324,6 +2338,25 @@ pub fn SourceEditor(props: &SourceEditorProps) -> Html {
     };
 
     let edit_mode = use_state(|| EditMode::Inactive);
+    let handle_filter_open = {
+        let (jump, dialog, has_unsaved, save_then) =
+            (jump.clone(), dialog.clone(), has_unsaved.clone(), save_then.clone());
+        let question = translate.t("FILTER_FIELD.SAVE_FIRST");
+        Callback::from(move |request: FilterRequest| {
+            let Some(jump) = jump.clone() else { return };
+            let open = Callback::from(move |()| jump.open.emit(request.clone()));
+            if !has_unsaved() {
+                open.emit(());
+                return;
+            }
+            let (dialog, question, save_then) = (dialog.clone(), question.clone(), save_then.clone());
+            spawn_local(async move {
+                if dialog.confirm(&question).await == DialogResult::Ok {
+                    save_then.emit(open);
+                }
+            });
+        })
+    };
     let target_bouquet = use_state(|| Option::<String>::None);
     let bouquet_revision = use_state(|| 0_u64);
 
@@ -2370,6 +2403,7 @@ pub fn SourceEditor(props: &SourceEditorProps) -> Html {
         },
         edit_mode: edit_mode.clone(),
         allow_write: can_write_sources,
+        on_filter: (!is_local_mode && can_write_sources && jump.is_some()).then(|| handle_filter_open.clone()),
     };
 
     let edited_block_id = match *edit_mode {

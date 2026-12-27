@@ -7,7 +7,7 @@ use crate::{
         components::{
             build_options, config::HasFormData, dto_field_id, failover_groups::FailoverGroupsPreselect, select::Select,
             selection_parse_first, AppIcon, BlockId, BlockInstance, Card, ClusterFlagsInput, ClusterFlagsInputMode,
-            DropDownSelection, EditMode, FilterInput, IconButton, Panel, SourceEditorContext, TextButton, ToggleSwitch,
+            DropDownSelection, EditMode, FilterField, FilterInput, FilterRequest, IconButton, Panel, SourceEditorContext, TextButton, ToggleSwitch,
         },
         context::FailoverGroupsNavigation,
     },
@@ -418,6 +418,37 @@ pub fn ConfigTargetView(props: &ConfigTargetViewProps) -> Html {
         });
     }
 
+    let apply_target = {
+        let source_editor_ctx = source_editor_ctx.clone();
+        let target_form_state = target_form_state.clone();
+        let target_options_state = target_options_state.clone();
+        let block_id = props.block_id;
+        Callback::from(move |()| {
+            let mut target = target_form_state.data().clone();
+            let target_options = target_options_state.data();
+            if target_options.is_empty() {
+                target.options = None;
+            } else {
+                target.options = Some(target_options.clone());
+            }
+            source_editor_ctx.on_form_change.emit((block_id, BlockInstance::Target(Rc::new(target))));
+            source_editor_ctx.edit_mode.set(EditMode::Inactive);
+        })
+    };
+    // what is changed here goes along before the filter opens in its own screen
+    let open_filter = source_editor_ctx.on_filter.clone().map(|open| {
+        let (apply_target, edit_mode) = (apply_target.clone(), source_editor_ctx.edit_mode.clone());
+        let modified = target_form_state.modified || target_options_state.modified;
+        Callback::from(move |request: FilterRequest| {
+            if modified {
+                apply_target.emit(());
+            } else {
+                edit_mode.set(EditMode::Inactive);
+            }
+            open.emit(request);
+        })
+    });
+
     let render_options = || {
         let target_options_state_1 = target_options_state.clone();
         let target_option_toggle =
@@ -687,14 +718,19 @@ pub fn ConfigTargetView(props: &ConfigTargetViewProps) -> Html {
                 </div>
                 { edit_field_text!(target_form_state, translate.t(LABEL_NAME), name, ConfigTargetFormAction::Name) }
                 { config_field_child!(translate.t(LABEL_FILTER), "TARGET_FORM.FILTER", {
-                       html! {
-                            <FilterInput filter={target_form_state_2.form.filter.processing.clone()} on_change={Callback::from(move |new_filter: Option<String>| {
-                                let mut filter = target_form_state_2.form.filter.clone();
-                                filter.processing = new_filter.filter(|value| !value.is_empty());
-                                target_form_state_2.dispatch(ConfigTargetFormAction::Filter(filter));
-                            })} />
-                       }
-                })}
+                    let on_change = Callback::from(move |new_filter: Option<String>| {
+                        let mut filter = target_form_state_2.form.filter.clone();
+                        filter.processing = new_filter.filter(|value| !value.is_empty());
+                        target_form_state_2.dispatch(ConfigTargetFormAction::Filter(filter));
+                    });
+                    let filter = target_form_state.form.filter.processing.clone();
+                    match open_filter.clone() {
+                        Some(on_open) => html! {
+                            <FilterField filter={filter.unwrap_or_default()} target={target_form_state.form.name.clone()} on_change={on_change.reform(Some)} {on_open} />
+                        },
+                        None => html! { <FilterInput {filter} {on_change} /> },
+                    }
+                }) }
                 { render_bouquet_input() }
                 { render_failover_groups_link() }
                 { config_field_child!(translate.t(LABEL_PERSIST_FILTER), "TARGET_FORM.PERSIST_FILTER", {
@@ -878,23 +914,7 @@ pub fn ConfigTargetView(props: &ConfigTargetViewProps) -> Html {
         }
     };
 
-    let handle_apply_target = {
-        let source_editor_ctx = source_editor_ctx.clone();
-        let target_form_state = target_form_state.clone();
-        let target_options_state = target_options_state.clone();
-        let block_id = props.block_id;
-        Callback::from(move |_| {
-            let mut target = target_form_state.data().clone();
-            let target_options = target_options_state.data();
-            if target_options.is_empty() {
-                target.options = None;
-            } else {
-                target.options = Some(target_options.clone());
-            }
-            source_editor_ctx.on_form_change.emit((block_id, BlockInstance::Target(Rc::new(target))));
-            source_editor_ctx.edit_mode.set(EditMode::Inactive);
-        })
-    };
+    let handle_apply_target = Callback::from(move |_| apply_target.emit(()));
     let handle_cancel = {
         let source_editor_ctx = source_editor_ctx.clone();
         Callback::from(move |_| {

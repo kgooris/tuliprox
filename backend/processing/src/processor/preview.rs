@@ -35,6 +35,12 @@ pub fn is_kept(target: &ConfigTarget, item: &PlaylistItem) -> bool {
         .is_none_or(|filter| filter.filter(&ValueProvider { pli: item, match_as_ascii: false }))
 }
 
+/// Whether the processing filter alone decides which items stay: no step after it takes items away.
+pub fn filter_decides(target: &ConfigTarget) -> bool {
+    let plan = &target.execution_plan;
+    target.filter.persist.is_none() && !plan.pre_transform_identity_dedup && plan.post_merge_content_dedup.is_none()
+}
+
 /// The items as the filter sees them; `None` when nothing changes them before the filter.
 pub fn seen_by_filter(target: &ConfigTarget, items: &[PlaylistItem]) -> Option<Vec<PlaylistItem>> {
     let stages: Vec<TransformStage> = target

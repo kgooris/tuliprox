@@ -3,7 +3,7 @@
 use crate::mapper::wizard::{self, kind_of, Config};
 use crate::mapper::service::{MapperFiles, FREE_FILTER};
 use crate::model::ConfigTarget;
-use crate::processing::processor::preview::{groups_after_mapping, is_kept, preview_target, seen_by_filter, StoredItems};
+use crate::processing::processor::preview::{filter_decides, groups_after_mapping, is_kept, preview_target, seen_by_filter, StoredItems};
 use shared::model::{
     PlaylistItem, UUIDType, WizardConvertDto, WizardConvertRequestDto, WizardCountDto, WizardDraftDto, WizardGroupDto, WizardGroupMove,
     WizardItemDto, WizardItemMove, WizardKind, WizardPreviewDto, WizardPreviewGroupDto, WizardPreviewRequestDto,
@@ -92,19 +92,30 @@ fn draft_config(files: &MapperFiles, config: &Config, draft: &WizardDraftDto) ->
     wizard::changed(files, config, draft)
 }
 
+/// The items the target ends up with, without the extra copies of `favourites`.
+fn for_each_chosen(target: &ConfigTarget, items: &[StoredItems], mut each: impl FnMut(&PlaylistItem)) {
+    if filter_decides(target) {
+        // much faster than running all steps
+        for list in items {
+            seen(Some(target), list).iter().filter(|item| is_kept(target, item)).for_each(&mut each);
+        }
+    } else {
+        let (groups, copies) = preview_target(target, items);
+        groups.iter().flat_map(|g| &g.channels).filter(|item| !copies.contains(&item.header.uuid)).for_each(each);
+    }
+}
+
 fn count_items(target: &ConfigTarget, items: &[StoredItems], mut is_new: impl FnMut(&PlaylistItem) -> bool) -> (u32, u32, u32) {
     let (mut live, mut vod, mut series) = (0, 0, 0);
-    for list in items {
-        for item in seen(Some(target), list).iter() {
-            if is_kept(target, item) && is_new(item) {
-                match kind(item) {
-                    WizardKind::Live => live += 1,
-                    WizardKind::Vod => vod += 1,
-                    WizardKind::Series => series += 1,
-                }
+    for_each_chosen(target, items, |item| {
+        if is_new(item) {
+            match kind(item) {
+                WizardKind::Live => live += 1,
+                WizardKind::Vod => vod += 1,
+                WizardKind::Series => series += 1,
             }
         }
-    }
+    });
     (live, vod, series)
 }
 
@@ -289,16 +300,12 @@ fn provider_side(
     result.gone = request.ids.iter().copied().filter(|id| !found.contains(id)).collect();
 }
 
-/// The items a filter keeps, in one input or in all of them.
+/// The items a target ends up with, with their names.
 fn chosen_by(target: &ConfigTarget, items: &[StoredItems]) -> HashMap<UUIDType, String> {
     let mut result = HashMap::new();
-    for list in items {
-        for item in seen(Some(target), list).iter() {
-            if is_kept(target, item) {
-                result.insert(item.header.uuid, item.header.name.to_string());
-            }
-        }
-    }
+    for_each_chosen(target, items, |item| {
+        result.insert(item.header.uuid, item.header.name.to_string());
+    });
     result
 }
 

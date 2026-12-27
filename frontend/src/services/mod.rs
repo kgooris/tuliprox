@@ -22,6 +22,7 @@ mod tv_channels_service;
 mod user_api_service;
 mod user_service;
 mod websocket_service;
+mod wizard_service;
 
 pub use self::{
     auth_service::*, config_service::*, dialog_service::*, event_service::*, failover_service::*, flags_service::*,

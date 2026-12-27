@@ -19,6 +19,7 @@ const PLAYLIST_EPG: &str = "playlist_epg";
 const FAILOVER_GROUPS: &str = "failover_groups";
 const RBAC: &str = "rbac";
 const SOURCE_EDITOR: &str = "source_editor";
+const TEMPLATES: &str = "templates";
 const TV_CHANNELS: &str = "tv_channels";
 const STREAM_HISTORY: &str = "stream_history";
 const RECORDING_LIBRARY: &str = "recording_library";
@@ -39,6 +40,7 @@ pub enum ViewType {
     Plans,
     Config,
     SourceEditor,
+    Templates,
     TvChannels,
     PlaylistUpdate,
     PlaylistStats,
@@ -67,6 +69,7 @@ impl ViewType {
             ViewType::Plans => PLANS,
             ViewType::Config => CONFIG,
             ViewType::SourceEditor => SOURCE_EDITOR,
+            ViewType::Templates => TEMPLATES,
             ViewType::TvChannels => TV_CHANNELS,
             ViewType::PlaylistUpdate => PLAYLIST_UPDATE,
             ViewType::PlaylistStats => PLAYLIST_STATS,
@@ -98,6 +101,7 @@ impl FromStr for ViewType {
             PLANS => Ok(ViewType::Plans),
             CONFIG => Ok(ViewType::Config),
             SOURCE_EDITOR => Ok(ViewType::SourceEditor),
+            TEMPLATES => Ok(ViewType::Templates),
             TV_CHANNELS => Ok(ViewType::TvChannels),
             PLAYLIST_UPDATE => Ok(ViewType::PlaylistUpdate),
             PLAYLIST_STATS => Ok(ViewType::PlaylistStats),

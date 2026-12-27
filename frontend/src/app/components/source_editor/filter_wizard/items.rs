@@ -1,0 +1,317 @@
+//! Tab 4: the items of the provider on the left, the own list with groups and order on the right.
+
+use super::{number, state::{Dragged, Modal, PatternAt, PatternForm, ScriptChoice, Wizard}, tabs::text_tags, Ui};
+use shared::foundation::filter_tree::{PatternOp, Pick};
+use shared::model::{WizardDirection, WizardItemDto, WizardKind, WizardPreviewGroupDto};
+use yew::prelude::*;
+
+/// Groups drawn at once; the search finds the others.
+const MAX_GROUPS: usize = 120;
+
+pub fn items(u: &Ui) -> Html {
+    let w = u.w;
+    let kinds = w.shown_kinds();
+    if kinds.is_empty() {
+        return html! { <div class="card pad narrow">{ u.t("WIZARD.CHOOSE_GROUPS_FIRST_TAB_3") }</div> };
+    }
+    let count = |kind| {
+        w.preview.as_ref().map_or(0, |p| match kind {
+            WizardKind::Live => p.live,
+            WizardKind::Vod => p.vod,
+            WizardKind::Series => p.series,
+        })
+    };
+    html! { <div class="fill">
+        if kinds.len() > 1 {
+            <div class="seg" role="group" aria-label={u.t("WIZARD.TYPE")}>
+                { for kinds.into_iter().map(|kind| html! {
+                    <button type="button" aria-pressed={(kind == w.kind).to_string()} onclick={u.act(move |w| { w.kind = kind; w.selected.clear(); })}>
+                        { u.kind_name(kind) }<small>{ format!(" {}", number(count(kind))) }</small>
+                    </button>
+                }) }
+            </div>
+        }
+        { for w.scripts.iter().map(|script| {
+            let dropped = w.drop_scripts.contains(&script.id);
+            let text = if dropped {
+                u.f("WIZARD.THE_MAPPING_SCRIPT_NAME_IS_REPLACED_BY_OWN", &[("name", &script.id)])
+            } else {
+                u.f("WIZARD.THE_MAPPING_SCRIPT_NAME_OF_THIS_TARGET_RUNS", &[("name", &script.id)])
+            };
+            let modal = Modal::Script(
+                w.changed_scripts.iter().find(|s| s.id == script.id).unwrap_or(script).clone(),
+                if dropped { ScriptChoice::Convert } else { ScriptChoice::Keep },
+            );
+            html! {
+                <div class="note"><span class="grow">{ text }</span>
+                    <button type="button" class="small" onclick={u.act(move |w| w.modal = Some(modal.clone()))}>{ u.t("WIZARD.SCRIPT") }</button>
+                </div>
+            }
+        }) }
+        <div class="two">{ provider(u) }{ own(u) }</div>
+    </div> }
+}
+
+fn provider(u: &Ui) -> Html {
+    let w = u.w;
+    let kind = w.kind;
+    let searching = !w.search_provider.trim().is_empty();
+    let entries: Vec<_> = w.tree.cells.iter().filter(|(key, _)| key.has_kind(kind)).flat_map(|(_, list)| list).collect();
+    let all: Vec<&WizardPreviewGroupDto> = w
+        .preview
+        .iter()
+        .flat_map(|p| &p.provider)
+        .filter(|g| w.other_groups || searching || g.count > 0 || entries.iter().any(|e| e.covers(&g.name)))
+        .collect();
+    let more = all.len().saturating_sub(MAX_GROUPS);
+    let group = |g: &WizardPreviewGroupDto| {
+        let follows = entries.iter().any(|e| e.ids.is_none() && e.covers(&g.name));
+        let open = g.items.is_some();
+        let some = g.count > 0 && g.count < g.total;
+        let (tick, toggle, name) = (g.name.clone(), (kind, g.name.clone()), g.name.clone());
+        let rule = PatternForm { at: PatternAt::NewText(name), op: PatternOp::Contains, value: String::new(), field: "Name".to_string(), not: false };
+        // a text rule is shown where it can be changed: only when it belongs to this group alone
+        let texts = w.current_cell().and_then(|key| w.tree.cells.get(&key).map(|list| (key, list))).filter(|(key, _)| key.has_kind(kind)).and_then(|(_, list)| {
+            list.iter().enumerate().find(|(_, e)| e.pick == Pick::Group(g.name.clone()) && !e.text.is_empty())
+        });
+        html! {
+            <div class="group" key={g.name.clone()}>
+                <div class="ghead">
+                    <input type="checkbox" checked={g.total > 0 && g.count == g.total} ~indeterminate={some}
+                        aria-label={u.f("WIZARD.ALL_OF_NAME", &[("name", &g.name)])} onchange={u.ticked(move |w, on| w.toggle_group(&tick, on))} />
+                    <button type="button" class="name" aria-expanded={open.to_string()} onclick={u.act(move |w| flip(&mut w.open_provider, toggle.clone()))}>
+                        { format!("{} {}", if open { "▾" } else { "▸" }, g.name) }
+                    </button>
+                    if follows { <span class="tag auto" title={u.t("WIZARD.NEW_ITEMS_IN_THIS_GROUP_COME_ALONG")}>{ u.t("WIZARD.NEW_ONES_FOLLOW") }</span> }
+                    <span class="count">{ if g.count == g.total { number(g.total) } else { u.f("WIZARD.N_OF_ALL", &[("n", &number(g.count)), ("all", &number(g.total))]) } }</span>
+                    <button type="button" class="ghost" title={u.t("WIZARD.ONLY_ITEMS_WITH_A_CERTAIN_NAME")}
+                        onclick={u.act(move |w| w.modal = Some(Modal::Pattern(rule.clone())))}>{ u.t("WIZARD.RULE") }</button>
+                </div>
+                if let Some((at, entry)) = texts { { text_tags(u, at, &entry.text) } }
+                { for g.items.iter().flatten().map(|i| provider_item(u, &g.name, i)) }
+                if g.more > 0 { <div class="row dim">{ u.f("WIZARD.N_MORE_SEARCH_TO_FIND_THEM", &[("n", &number(g.more))]) }</div> }
+            </div>
+        }
+    };
+    html! {
+        <section class="card" aria-label={u.t("WIZARD.FROM_THE_PROVIDER")}>
+            <div class="head">
+                <h2>{ u.t("WIZARD.FROM_THE_PROVIDER") }</h2>
+                <input type="search" placeholder={u.t("WIZARD.SEARCH_GROUPS_AND_NAMES")} aria-label={u.t("WIZARD.SEARCH_GROUPS_AND_NAMES")}
+                    value={w.search_provider.clone()} oninput={u.typed(|w, v| w.search_provider = v)} />
+            </div>
+            <div class="head thin">
+                <span class="dim grow">{ u.t("WIZARD.TICKED_IN_YOUR_LIST") }</span>
+                <label><input type="checkbox" checked={w.other_groups} onchange={u.ticked(|w, on| w.other_groups = on)} />{ u.t("WIZARD.ALSO_SHOW_OTHER_GROUPS") }</label>
+            </div>
+            <div class="scroll">
+                { for w.preview.iter().flat_map(|p| &p.gone).map(|id| {
+                    let id = *id;
+                    html! {
+                        <div class="row missing"><span class="name">{ u.f("WIZARD.ITEM_ID", &[("id", &id)]) }</span><span class="tag wrong">{ u.t("WIZARD.NOT_AT_THE_PROVIDER") }</span>
+                            <button type="button" class="small" onclick={u.act(move |w| { let kind = w.kind; w.tree.forget_item(kind, id); w.touch(); })}>{ u.t("WIZARD.REMOVE") }</button></div>
+                    }
+                }) }
+                { for all.iter().take(MAX_GROUPS).map(|g| group(g)) }
+                if more > 0 { <p class="empty">{ u.f("WIZARD.N_MORE_GROUPS_SEARCH_TO_FIND_THEM", &[("n", &more)]) }</p> }
+                if w.preview.as_ref().is_none_or(|p| p.provider.is_empty()) && w.waiting { <p class="empty">{ u.t("WIZARD.LOADING") }</p> }
+                else if all.is_empty() { <p class="empty">{ u.t("WIZARD.NOTHING_FOUND") }</p> }
+            </div>
+        </section>
+    }
+}
+
+fn provider_item(u: &Ui, group: &str, item: &WizardItemDto) -> Html {
+    let (group, of) = (group.to_string(), item.clone());
+    html! {
+        <label class="row" key={format!("{}{:?}{}", item.input, item.id, item.name)}>
+            <input type="checkbox" checked={item.chosen} disabled={item.id.is_none()}
+                onchange={u.ticked(move |w, on| if let Some(id) = of.id { w.toggle_item(&of.input, &group, id, &of.name, on); })} />
+            <span class="name">{ &item.name }</span>
+            if item.id.is_none() { <span class="tag" title={u.t("WIZARD.ITS_ADDRESS_HAS_NO_NUMBER_SO_ONLY_THE_WHOLE")}>{ u.t("WIZARD.GROUP_ONLY") }</span> }
+        </label>
+    }
+}
+
+fn flip<T: std::hash::Hash + Eq>(set: &mut std::collections::HashSet<T>, value: T) {
+    if !set.remove(&value) {
+        set.insert(value);
+    }
+}
+
+/// Makes a place where something can be dropped.
+fn drop_on(u: &Ui, wanted: fn(&Dragged) -> bool, edit: impl Fn(&mut Wizard, Dragged) + Clone + 'static) -> (Callback<DragEvent>, Callback<DragEvent>) {
+    let ok = u.w.dragged.as_ref().is_some_and(wanted);
+    let ondragover = Callback::from(move |e: DragEvent| {
+        if ok {
+            e.prevent_default();
+            e.stop_propagation();
+        }
+    });
+    let act = u.act::<()>(move |w| {
+        if let Some(dragged) = w.dragged.take() {
+            edit(w, dragged);
+        }
+    });
+    let ondrop = Callback::from(move |e: DragEvent| {
+        if ok {
+            e.prevent_default();
+            e.stop_propagation();
+            act.emit(());
+        }
+    });
+    (ondragover, ondrop)
+}
+
+fn own(u: &Ui) -> Html {
+    let w = u.w;
+    let kind = w.kind;
+    let names = w.own_names();
+    let search = w.search_own.trim().to_lowercase();
+    let blank = |name: &str| WizardPreviewGroupDto { name: name.to_string(), items: Some(vec![]), ..Default::default() };
+    let groups: Vec<(usize, WizardPreviewGroupDto)> = names
+        .iter()
+        .enumerate()
+        .map(|(at, name)| (at, w.preview.as_ref().and_then(|p| p.own.iter().find(|g| g.name == *name).cloned()).unwrap_or_else(|| blank(name))))
+        .filter(|(_, g)| search.is_empty() || g.name.to_lowercase().contains(&search) || g.items.as_ref().is_some_and(|i| !i.is_empty()))
+        .collect();
+    let more = groups.len().saturating_sub(MAX_GROUPS);
+    let outputs = w.target_dto().map(|t| t.outputs.clone()).unwrap_or_default();
+    let only_strm = !outputs.is_empty() && outputs.iter().all(|o| o == "strm");
+    let has_order = w.layout.auto.iter().any(|a| a.kind == kind && a.group.is_none());
+    let destination = if names.contains(&w.destination) { w.destination.clone() } else { names.first().cloned().unwrap_or_default() };
+    let (to, also) = (destination.clone(), destination.clone());
+    let selected = w.selected.len();
+    let rules = w.layout.rules.clone();
+    html! {
+        <section class="card" aria-label={u.t("WIZARD.YOUR_LIST")}>
+            <div class="head">
+                <h2>{ u.t("WIZARD.YOUR_LIST") }</h2>
+                <input type="search" placeholder={u.t("WIZARD.SEARCH_YOUR_LIST")} aria-label={u.t("WIZARD.SEARCH_YOUR_LIST")}
+                    value={w.search_own.clone()} oninput={u.typed(|w, v| w.search_own = v)} />
+                <button type="button" onclick={u.act(|w| w.open_sort(None))}>{ u.t("WIZARD.SORT_ALL") }{ if has_order { " ✓" } else { "" } }</button>
+                <button type="button" onclick={u.act(|w| w.modal = Some(Modal::NewGroup(String::new())))}>{ u.t("WIZARD.GROUP_2") }</button>
+            </div>
+            if w.target.is_none() {
+                <div class="note">{ u.t("WIZARD.OWN_GROUPS_AND_ORDER_BELONG_TO_A_TARGET") }{ " " }{ u.target_select() }</div>
+            } else if only_strm {
+                <div class="note">{ u.t("WIZARD.THIS_TARGET_ONLY_WRITES_STRM_FILES_THOSE") }</div>
+            } else if outputs.iter().any(|o| o == "strm") {
+                <div class="head thin dim">{ u.t("WIZARD.THE_ORDER_COUNTS_FOR_XTREAM_AND_M3U_NOT_FOR") }</div>
+            }
+            <div class="head thin">
+                <span class="dim grow">{ if rules.is_empty() { u.t("WIZARD.PLACED_BY_HAND_FIRST_THEN_THE_AUTOMATIC") } else {
+                    u.f("WIZARD.N_OTHER_SORT_RULES_OF_THIS_TARGET_COME", &[("n", &rules.len())])
+                } }</span>
+                <button type="button" class="ghost" onclick={u.act(move |w| w.modal = Some(Modal::Rules(rules.clone())))}>{ u.t("WIZARD.OTHER_SORT_RULES") }</button>
+            </div>
+            <div class="scroll">
+                { for groups.iter().take(MAX_GROUPS).map(|(at, g)| own_group(u, *at, names.len(), g, search.is_empty())) }
+                if more > 0 { <p class="empty">{ u.f("WIZARD.N_MORE_GROUPS_SEARCH_TO_FIND_THEM", &[("n", &more)]) }</p> }
+                if groups.is_empty() { <p class="empty">{ if w.waiting { u.t("WIZARD.LOADING") } else { u.t("WIZARD.NOTHING_HERE_YET_TICK_SOMETHING_ON_THE_LEFT") } }</p> }
+            </div>
+            <div class="foot2"><div class="bar">
+                <span class="dim grow">{ if selected > 0 { u.f("WIZARD.N_SELECTED", &[("n", &selected)]) } else { u.t("WIZARD.SELECT_ITEMS_TO_MOVE_THEM_OR_DRAG_THEM") } }</span>
+                <select aria-label={u.t("WIZARD.GROUP")} onchange={u.picked(|w, v| w.destination = v)}>
+                    { for names.iter().map(|n| html! { <option value={n.clone()} selected={*n == destination}>{ n }</option> }) }
+                </select>
+                <button type="button" disabled={selected == 0} onclick={u.act(move |w| w.put_selected(&to, false))}>{ u.t("WIZARD.MOVE_HERE") }</button>
+                <button type="button" disabled={selected == 0} title={u.t("WIZARD.THE_ITEM_IS_THEN_IN_BOTH_GROUPS")}
+                    onclick={u.act(move |w| w.put_selected(&also, true))}>{ u.t("WIZARD.ALSO_ADD_HERE") }</button>
+            </div></div>
+        </section>
+    }
+}
+
+fn own_group(u: &Ui, at: usize, of: usize, g: &WizardPreviewGroupDto, movable: bool) -> Html {
+    let w = u.w;
+    let kind = w.kind;
+    let open = g.items.is_some();
+    // the provider has no group of this name
+    let is_own = !g.by_script && !w.groups.iter().flat_map(|l| l.iter()).any(|x| x.kind == kind && x.name == g.name);
+    let sorted = w.layout.auto.iter().any(|a| a.kind == kind && a.group.as_ref() == Some(&g.name));
+    let (name, rename, sort) = (g.name.clone(), g.name.clone(), g.name.clone());
+    let (over, drop) = {
+        let name = g.name.clone();
+        drop_on(u, |_| true, move |w, dragged| match dragged {
+            Dragged::Group(from) => w.move_group(from, at),
+            Dragged::Item { group, index } => w.drag_to_group(&group, index, &name),
+        })
+    };
+    let items = g.items.as_deref().unwrap_or_default();
+    html! {
+        <div class="group" key={g.name.clone()}>
+            <div class="ghead" draggable={movable.to_string()} ondragstart={u.act(move |w| w.dragged = Some(Dragged::Group(at)))}
+                ondragend={u.act(|w| w.dragged = None)} ondragover={over} ondrop={drop}>
+                <span class="grip" aria-hidden="true">{ "⠿" }</span>
+                <button type="button" class="name" aria-expanded={open.to_string()} onclick={u.act(move |w| flip(&mut w.open_own, (kind, name.clone())))}>
+                    { format!("{} {}", if open { "▾" } else { "▸" }, g.name) }
+                </button>
+                if is_own { <span class="tag in">{ u.t("WIZARD.OWN_GROUP") }</span> }
+                if g.by_script { <span class="tag auto">{ u.t("WIZARD.BY_SCRIPT") }</span> }
+                if sorted { <span class="tag">{ u.t("WIZARD.SORTED") }</span> }
+                <span class="count">{ number(g.total) }</span>
+                { arrows(u, &g.name, at, of, movable, Wizard::move_group) }
+                <button type="button" class="ghost" onclick={u.act(move |w| w.modal = Some(Modal::Rename(rename.clone(), rename.clone())))}>{ u.t("WIZARD.RENAME") }</button>
+                <button type="button" class="ghost" onclick={u.act(move |w| w.open_sort(Some(sort.clone())))}>{ u.t("WIZARD.SORT") }</button>
+            </div>
+            { for items.iter().enumerate().map(|(i, item)| own_item(u, &g.name, i, items.len(), item, movable)) }
+            if g.more > 0 { <div class="row dim">{ u.f("WIZARD.N_MORE_SEARCH_TO_FIND_THEM", &[("n", &number(g.more))]) }</div> }
+            if open && items.is_empty() { <p class="empty">{ u.t("WIZARD.DRAG_ITEMS_HERE_OR_SELECT_THEM_AND_MOVE_THEM") }</p> }
+        </div>
+    }
+}
+
+fn arrows(u: &Ui, name: &str, at: usize, of: usize, movable: bool, go: impl Fn(&mut Wizard, usize, usize) + Clone + 'static) -> Html {
+    let down = go.clone();
+    html! { <>
+        <button type="button" class="ghost" disabled={!movable || at == 0} aria-label={u.f("WIZARD.MOVE_NAME_UP", &[("name", &name)])}
+            onclick={u.act(move |w| go(w, at, at.saturating_sub(1)))}>{ "↑" }</button>
+        <button type="button" class="ghost" disabled={!movable || at + 1 >= of} aria-label={u.f("WIZARD.MOVE_NAME_DOWN", &[("name", &name)])}
+            onclick={u.act(move |w| down(w, at, at + 1))}>{ "↓" }</button>
+    </> }
+}
+
+fn own_item(u: &Ui, group: &str, at: usize, of: usize, item: &WizardItemDto, movable: bool) -> Html {
+    let kind = u.w.kind;
+    let key = item.id.map(|id| (item.input.clone(), id, item.from.clone()));
+    let selected = key.as_ref().is_some_and(|key| u.w.selected.contains(key));
+    let movable = movable && item.id.is_some();
+    let can_drag = movable && !item.copy;
+    let dragged = Dragged::Item { group: group.to_string(), index: at };
+    let (over, drop) = {
+        let name = group.to_string();
+        drop_on(u, |d| matches!(d, Dragged::Item { .. }), move |w, dragged| {
+            if let Dragged::Item { group, index } = dragged {
+                if group == name { w.move_item(&name, index, at) } else { w.drag_to_group(&group, index, &name) }
+            }
+        })
+    };
+    let (group_name, copy_of) = (group.to_string(), (item.input.clone(), item.id, group.to_string()));
+    html! {
+        <div class="row" key={format!("{}{:?}{}{}", item.input, item.id, item.name, item.copy)} draggable={can_drag.to_string()}
+            ondragstart={u.act(move |w| w.dragged = Some(dragged.clone()))} ondragend={u.act(|w| w.dragged = None)} ondragover={over} ondrop={drop}>
+            <input type="checkbox" checked={selected} disabled={item.copy || key.is_none()} aria-label={u.f("WIZARD.SELECT_NAME", &[("name", &item.name)])}
+                onchange={u.ticked(move |w, on| if let Some(key) = &key {
+                    if on { w.selected.insert(key.clone()); } else { w.selected.remove(key); }
+                })} />
+            <span class="num">{ at + 1 }</span>
+            <span class="name">{ &item.name }</span>
+            if item.copy {
+                <span class="tag in">{ u.t("WIZARD.ALSO_HERE") }</span>
+                <button type="button" class="ghost" aria-label={u.f("WIZARD.REMOVE_THE_COPY_OF_NAME", &[("name", &item.name)])}
+                    onclick={u.act(move |w| w.remove_copy(kind, &copy_of.0, copy_of.1, &copy_of.2))}>{ "✕" }</button>
+            } else if !item.from.is_empty() && item.from != group {
+                <span class="tag">{ &item.from }</span>
+            }
+            { arrows(u, &item.name, at, of, movable, move |w, from, to| w.move_item(&group_name, from, to)) }
+        </div>
+    }
+}
+
+pub fn direction_options(u: &Ui, now: WizardDirection) -> Html {
+    [(WizardDirection::Asc, "asc", u.t("WIZARD.A_Z")), (WizardDirection::Desc, "desc", u.t("WIZARD.Z_A")), (WizardDirection::None, "none", u.t("WIZARD.PROVIDER_ORDER_2"))]
+        .into_iter()
+        .map(|(d, value, label)| html! { <option {value} selected={d == now}>{ label }</option> })
+        .collect()
+}

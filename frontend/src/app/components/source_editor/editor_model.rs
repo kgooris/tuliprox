@@ -331,6 +331,8 @@ pub struct SourceEditorContext {
     pub target_music_only: bool,
     pub edit_mode: UseStateHandle<EditMode>,
     pub allow_write: bool,
+    /// changes a filter in the Templates screen, after saving what is changed here
+    pub on_filter: Option<Callback<super::FilterRequest>>,
 }
 
 impl PartialEq for SourceEditorContext {

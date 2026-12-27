@@ -6,13 +6,13 @@ use crate::{
             failover_groups::FailoverGroupsView,
             is_plugin_route,
             loading_indicator::BusyIndicator,
-            map_sources_to_playlist_rows,
+            map_sources_to_playlist_rows, no_question,
             recording::{RecordingLibraryView, RecordingRulesView},
             theme::Theme,
-            AppIcon, DashboardView, EpgView, ErrorBoundary, HealthBanner, IconButton, JobsView, LanguagePicker,
+            AppIcon, DashboardView, EpgView, ErrorBoundary, FilterJump, FilterRequest, HealthBanner, IconButton, JobsView, LanguagePicker,
             LogsView, NoAccess, Panel, ParticleFlowBackground, PlaylistExplorerView, PlaylistSettingsView,
             PlaylistStatsView, PlaylistUpdateView, PluginMenuPage, PluginUiProvider, PluginsView, RbacView, Setup,
-            Sidebar, SourceEditor, StatsView, StreamHistoryView, StreamsView, ThemePicker, ToastrView, TvChannelsView,
+            Sidebar, SourceEditor, StatsView, StreamHistoryView, StreamsView, TemplatesView, ThemePicker, ToastrView, TvChannelsView,
             UserlistView, WebsocketStatus,
         },
         context::{ConfigContext, FailoverGroupsNavigation, PlaylistContext, StatusContext},
@@ -102,7 +102,7 @@ fn is_allowed_home_view(view: ViewType, access: HomeViewAccess) -> bool {
         ViewType::Users => access.can_read_users || access.can_write_users,
         ViewType::Plans => access.can_read_config,
         ViewType::Config => access.can_read_config,
-        ViewType::SourceEditor => access.can_read_sources,
+        ViewType::SourceEditor | ViewType::Templates => access.can_read_sources,
         ViewType::PlaylistUpdate => access.can_write_playlist,
         ViewType::PlaylistStats => access.can_read_playlist,
         ViewType::PlaylistSettings => access.can_read_sources || access.can_read_playlist,
@@ -130,6 +130,7 @@ fn first_allowed_home_view(access: HomeViewAccess) -> ViewType {
         ViewType::Users,
         ViewType::Plans,
         ViewType::SourceEditor,
+        ViewType::Templates,
         ViewType::PlaylistUpdate,
         ViewType::PlaylistStats,
         ViewType::PlaylistSettings,
@@ -200,6 +201,8 @@ pub fn Home() -> Html {
         }
     });
     let failover_groups_pending = use_state(|| None);
+    let filter_request = use_state(|| None::<(u32, FilterRequest)>);
+    let unsaved_sources = use_memo((), |()| no_question());
     let theme = use_state(Theme::get_current_theme);
     let force_update = use_force_update();
     // A plugin menu page is addressed by `#plugin/{id}/{element}`, which is no `ViewType`.
@@ -556,6 +559,22 @@ pub fn Home() -> Html {
     } else {
         resolved_view.intern()
     };
+    let filter_jump = FilterJump {
+        request: (*filter_request).clone(),
+        open: {
+            let (filter_request, show) = (filter_request.clone(), handle_view_change_sidebar.clone());
+            Callback::from(move |request| {
+                let number = filter_request.as_ref().map_or(0, |(n, _)| *n) + 1;
+                filter_request.set(Some((number, request)));
+                show.emit(ViewType::Templates);
+            })
+        },
+        back: {
+            let show = handle_view_change_sidebar.clone();
+            Callback::from(move |()| show.emit(ViewType::SourceEditor))
+        },
+        unsaved_sources: (*unsaved_sources).clone(),
+    };
     let failover_groups_navigation = FailoverGroupsNavigation { pending: failover_groups_pending };
     html! {
         <ContextProvider<ConfigContext> context={config_context}>
@@ -563,6 +582,7 @@ pub fn Home() -> Html {
         <ContextProvider<PlaylistContext> context={playlist_context}>
         <PluginUiProvider>
         <ContextProvider<FailoverGroupsNavigation> context={failover_groups_navigation}>
+        <ContextProvider<FilterJump> context={filter_jump}>
         <DialogProvider>
             <ToastrView />
             <div class="tp__app">
@@ -714,6 +734,13 @@ pub fn Home() -> Html {
                                            </ErrorBoundary>
                                         </Panel>
                                         })}
+                                        { html_if!(can_read_sources, {
+                                        <Panel class="tp__full-width tp__full-height" value={ViewType::Templates.intern()} active={view_page.clone()}>
+                                           <ErrorBoundary name={translate.t("LABEL.TEMPLATES")}>
+                                             <TemplatesView/>
+                                           </ErrorBoundary>
+                                        </Panel>
+                                        })}
                                        { html_if!(can_write_playlist, {
                                        <Panel class="tp__full-width" value={ViewType::PlaylistUpdate.intern()} active={view_page.clone()}>
                                          <ErrorBoundary name={translate.t("LABEL.UPDATE")}>
@@ -787,6 +814,7 @@ pub fn Home() -> Html {
               </div>
             </div>
         </DialogProvider>
+        </ContextProvider<FilterJump>>
         </ContextProvider<FailoverGroupsNavigation>>
         </PluginUiProvider>
         </ContextProvider<PlaylistContext>>
