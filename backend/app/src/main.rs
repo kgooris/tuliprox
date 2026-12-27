@@ -30,6 +30,7 @@ extern crate pest;
 // file under `api/` - `cargo fmt --all -- --check` passed on unformatted code.
 pub mod api;
 mod env_loader;
+mod mapper;
 mod mcp_stdio;
 mod seed;
 

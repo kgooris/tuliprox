@@ -1377,6 +1377,25 @@ pub async fn validate_source_config_for_persist(
     build_templates_to_persist(app_config, dto).await
 }
 
+/// Templates which are only in the template file stay there: the file gets the inline templates of
+/// `source.yml` in addition, not instead.
+fn merge_with_stored_templates(
+    template_file: &str,
+    template_definition: &TemplateDefinitionDto,
+) -> Result<TemplateDefinitionDto, TuliproxError> {
+    if !Path::new(template_file).is_file() {
+        return Ok(template_definition.clone());
+    }
+    let mut templates = read_templates_file(template_file, false)?.map(|(_, stored)| stored.templates).unwrap_or_default();
+    for template in &template_definition.templates {
+        match templates.iter_mut().find(|t| t.name == template.name) {
+            Some(stored) => stored.clone_from(template),
+            None => templates.push(template.clone()),
+        }
+    }
+    Ok(TemplateDefinitionDto { templates })
+}
+
 pub async fn persist_templates_config(
     app_config: &Arc<AppConfig>,
     template_definition: &TemplateDefinitionDto,
@@ -1387,7 +1406,8 @@ pub async fn persist_templates_config(
         paths.template_file_path.as_deref().or(config.template_path.as_deref()),
         &paths.config_path,
     );
-    save_templates_config(&template_file, config.get_backup_dir().as_ref(), template_definition).await
+    let merged = merge_with_stored_templates(&template_file, template_definition)?;
+    save_templates_config(&template_file, config.get_backup_dir().as_ref(), &merged).await
 }
 
 /// Canonicalizes and rewrites the entire `source.yml` document.
@@ -1842,6 +1862,22 @@ mod tests {
         model::Config,
         utils::{resolve_env_var, FailoverSource},
     };
+
+    #[test]
+    fn templates_of_the_template_file_are_kept() {
+        let dir = tempdir().expect("tempdir");
+        let file = dir.path().join("template.yml");
+        std::fs::write(&file, "templates:\n  - name: stored\n    value: a\n  - name: both\n    value: b\n").expect("write");
+        let template = |name: &str, value: &str| shared::model::PatternTemplate {
+            name: name.to_string(),
+            value: shared::model::TemplateValue::Single(value.to_string()),
+            placeholder: String::new(),
+        };
+        let inline =
+            shared::model::TemplateDefinitionDto { templates: vec![template("both", "new"), template("inline", "c")] };
+        let merged = super::merge_with_stored_templates(&file.to_string_lossy(), &inline).expect("merge");
+        assert_eq!(merged.templates, vec![template("stored", "a"), template("both", "new"), template("inline", "c")]);
+    }
 
     #[test]
     fn a_config_with_the_old_download_block_says_what_to_rename() {

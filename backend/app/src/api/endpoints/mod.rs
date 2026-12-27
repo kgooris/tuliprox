@@ -48,6 +48,7 @@ pub(in crate::api) mod v1_api;
 mod v1_api_config;
 pub(in crate::api) mod v1_api_playlist;
 pub(in crate::api) mod v1_api_user;
+mod v1_api_wizard;
 mod vod_catchup;
 pub(in crate::api) mod web_index;
 pub(in crate::api) mod websocket_api;

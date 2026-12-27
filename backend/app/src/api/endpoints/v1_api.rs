@@ -253,6 +253,8 @@ pub fn v1_api_register(
             .merge(super::plugins_rpc_api::plugins_rpc_api_register_with_permissions(app_state))
             .merge(super::plugins_ui_api::plugins_ui_api_register_with_permissions(app_state))
             .merge(rbac_api_register(Arc::clone(app_state)))
+            .merge(super::v1_api_wizard::read_routes().layer(permission_layer!(app_state, Permission::SourceRead)))
+            .merge(super::v1_api_wizard::write_routes().layer(permission_layer!(app_state, Permission::SourceWrite)))
             .merge(recording_availability_register(axum::routing::Router::new()))
             // `recording.enabled: false` turns the DVR off end to end:
             // the supervisors idle and the routes answer
@@ -283,6 +285,8 @@ pub fn v1_api_register(
             .merge(super::plugins_rpc_api::plugins_rpc_api_register_unprotected())
             .merge(super::plugins_ui_api::plugins_ui_api_register_unprotected())
             .merge(rbac_api_register_unprotected(Arc::clone(app_state)))
+            .merge(super::v1_api_wizard::read_routes())
+            .merge(super::v1_api_wizard::write_routes())
             .merge(recording_availability_register(axum::routing::Router::new()))
             .merge(
                 recording_api_register(axum::routing::Router::new())

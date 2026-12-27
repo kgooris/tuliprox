@@ -3,7 +3,7 @@ use shared::{
     model::{PlaylistGroup, PluginSortKeys, SortOrder, SortTarget},
     utils::natural_cmp,
 };
-use std::{cmp::Ordering, sync::Arc};
+use std::{cmp::Ordering, collections::HashMap, sync::Arc};
 use tuliprox_core::{
     model::{ConfigSortRule, ConfigTarget},
     utils::normalized_source_ordinal,
@@ -42,6 +42,39 @@ struct SequencePattern {
 #[derive(Debug)]
 struct SequencePlan {
     patterns: Vec<SequencePattern>,
+    /// Patterns which look for one id at the end of a url, as a hand made order has them by the
+    /// thousands: `/12` or `series_id=12` with their place in the list.
+    ids: HashMap<String, usize>,
+    /// places of all other patterns
+    others: Vec<usize>,
+}
+
+const ID_FILE_ENDING: &str = r"(\.[A-Za-z0-9]+)?$";
+const SERIES_ID: &str = "series_id=";
+
+fn is_number(text: &str) -> bool { !text.is_empty() && text.bytes().all(|b| b.is_ascii_digit()) }
+
+/// `/12(\.[A-Za-z0-9]+)?$` gives `/12`, `series_id=12$` gives `series_id=12`.
+fn id_key(pattern: &str) -> Option<&str> {
+    if let Some(key) = pattern.strip_suffix(ID_FILE_ENDING) {
+        return key.strip_prefix('/').is_some_and(is_number).then_some(key);
+    }
+    let key = pattern.strip_suffix('$')?;
+    key.strip_prefix(SERIES_ID).is_some_and(is_number).then_some(key)
+}
+
+/// The parts of a url those patterns can match.
+fn id_keys_of_value(value: &str) -> [Option<&str>; 2] {
+    let path = value.rfind('/').and_then(|at| {
+        let key = &value[at..];
+        match key.split_once('.') {
+            Some((key, ending)) => {
+                (!ending.is_empty() && ending.bytes().all(|b| b.is_ascii_alphanumeric())).then_some(key)
+            }
+            None => Some(key),
+        }
+    });
+    [path, value.rfind(SERIES_ID).map(|at| &value[at..])]
 }
 
 impl SequencePlan {
@@ -62,8 +95,18 @@ impl SequencePlan {
                 }
             })
             .collect();
+        let mut ids: HashMap<String, usize> = HashMap::new();
+        let mut others = vec![];
+        for (place, regex) in sequence.iter().enumerate() {
+            match id_key(regex.as_str()) {
+                Some(key) => {
+                    ids.entry(key.to_string()).or_insert(place);
+                }
+                None => others.push(place),
+            }
+        }
 
-        Self { patterns }
+        Self { patterns, ids, others }
     }
 }
 
@@ -94,7 +137,9 @@ struct RuleCacheEntry {
 }
 
 fn evaluate_sequence(plan: &SequencePlan, value: &str) -> SequenceMatch {
-    for (sequence_idx, pattern) in plan.patterns.iter().enumerate() {
+    let by_id = id_keys_of_value(value).into_iter().flatten().filter_map(|key| plan.ids.get(key)).min().copied();
+    for &sequence_idx in plan.others.iter().take_while(|&&place| by_id.is_none_or(|id| place < id)) {
+        let pattern = &plan.patterns[sequence_idx];
         if let Some(captures) = pattern.regex.captures(value) {
             let ordered_captures = pattern
                 .ordered_capture_names
@@ -104,7 +149,7 @@ fn evaluate_sequence(plan: &SequencePlan, value: &str) -> SequenceMatch {
             return SequenceMatch::Matched { sequence_idx, captures: ordered_captures };
         }
     }
-    SequenceMatch::Unmatched
+    by_id.map_or(SequenceMatch::Unmatched, |sequence_idx| SequenceMatch::Matched { sequence_idx, captures: vec![] })
 }
 
 fn compare_sequence_match(a: &SequenceMatch, b: &SequenceMatch, order: SortOrder, natural: bool) -> Ordering {
@@ -572,6 +617,29 @@ mod tests {
         assert!(apply_sort_plan(&mut groups, &plan).is_err());
         assert_eq!(groups[0].title.as_ref(), "First");
         assert_eq!(groups[1].title.as_ref(), "Second");
+    }
+
+    #[test]
+    fn ids_are_found_as_the_patterns_would() {
+        let texts = [
+            r"/7(\.[A-Za-z0-9]+)?$", r"series_id=5$", r"/(?P<c1>1[0-9])\.ts$", r"/12(\.[A-Za-z0-9]+)?$", "^other",
+            r"/7(\.[A-Za-z0-9]+)?$", r"/3(\.[A-Za-z0-9]+)?$", "special",
+        ];
+        let patterns: Vec<_> = texts.iter().map(|t| shared::model::REGEX_CACHE.get_or_compile(t).unwrap()).collect();
+        let plan = super::SequencePlan::new(&patterns);
+        assert_eq!((plan.ids.len(), plan.others.len()), (4, 3));
+        for value in [
+            "http://h/live/u/p/7.ts", "http://h/live/u/p/7", "http://h/live/u/p/77.ts", "http://h/u/p/12.ts", "http://h/u/12.mkv",
+            "http://h/7.a.b", "http://h/7.", "http://h/x?a=1&series_id=5", "http://h/series_id=55", "other/3", "http://h/special/3.m3u8",
+            "special", "", "/", "3", "http://h/7/3.ts?x=1", "http://h/3.ts\n",
+        ] {
+            let found = match super::evaluate_sequence(&plan, value) {
+                super::SequenceMatch::Matched { sequence_idx, captures } => Some((sequence_idx, captures.len())),
+                super::SequenceMatch::Unmatched => None,
+            };
+            let expected = patterns.iter().position(|p| p.is_match(value)).map(|i| (i, usize::from(i == 2)));
+            assert_eq!(found, expected, "{value}");
+        }
     }
 
     #[test]

@@ -8,6 +8,7 @@ mod epg;
 pub mod failover_group;
 pub mod library;
 pub(in crate::processor) mod match_key;
+pub mod preview;
 mod probe_handle_guard;
 mod providers;
 mod resolve_options;
