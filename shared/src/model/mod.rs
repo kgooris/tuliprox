@@ -14,6 +14,7 @@ mod epg_request;
 mod event;
 mod ids;
 mod info_doc_utils;
+mod filter_wizard;
 mod input_refresh_policy;
 mod input_update_action;
 mod ip_check;
@@ -100,7 +101,7 @@ pub mod xtream_const;
 pub use self::{
     active_user_connection_change::*, auth::*, auth_audit::*, bulk_ops::*, cluster_flags::*, config::*,
     connection_denied::*, custom_video_stream_type::*, epg::*, epg_grid::*, epg_request::*, event::*,
-    failover_group::*, input_refresh_policy::*, input_update_action::*, ip_check::*, item_field::*, jobs::*,
+    failover_group::*, filter_wizard::*, input_refresh_policy::*, input_update_action::*, ip_check::*, item_field::*, jobs::*,
     joinable_stream::*, library_request::*, log::*, maintenance::*, mapping::*, media_properties::*, messaging::*,
     metadata_update_failure::*, music::*, notification::*, notification_dead_letter::*, pagination::*, player_api::*,
     player_capabilities::*, player_event::*, playlist::*, playlist_categories::*, playlist_info_document::*,
