@@ -23,7 +23,11 @@ use yew::prelude::*;
 use yew_hooks::{use_async_with_options, UseAsyncOptions};
 use yew_router::prelude::*;
 
-const STATIC_ASSET_VERSION: &str = env!("CARGO_PKG_VERSION");
+/// A build between two releases can give its own number, otherwise browsers keep the texts of the build before.
+const STATIC_ASSET_VERSION: &str = match option_env!("TULIPROX_ASSET_VERSION") {
+    Some(version) => version,
+    None => env!("CARGO_PKG_VERSION"),
+};
 
 /// App routes
 #[derive(Routable, Debug, Clone, PartialEq, Eq)]
