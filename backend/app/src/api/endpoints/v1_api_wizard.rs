@@ -56,7 +56,10 @@ struct Cached {
     items: StoredItems,
 }
 
-static CACHE: LazyLock<Mutex<HashMap<String, Cached>>> = LazyLock::new(|| Mutex::new(HashMap::new()));
+/// One place per input, so that several inputs can be read at the same time.
+type Slot = Arc<Mutex<Option<Cached>>>;
+
+static CACHE: LazyLock<Mutex<HashMap<String, Slot>>> = LazyLock::new(|| Mutex::new(HashMap::new()));
 
 /// Changes as soon as an update writes other items.
 async fn stamp(app_state: &AppState, input: &ConfigInput) -> String {
@@ -99,37 +102,46 @@ async fn read_items(app_state: &AppState, input: &ConfigInput) -> Vec<PlaylistIt
     items
 }
 
-async fn stored_items(app_state: &AppState, names: &[String]) -> Vec<(String, StoredItems)> {
+async fn stored_items(app_state: &Arc<AppState>, names: &[String]) -> Vec<(String, StoredItems)> {
     let sources = app_state.app_config.sources.load();
-    let mut result = vec![];
+    let mut reading = vec![];
     for name in names {
         let Some(input) = sources.inputs.iter().find(|i| i.name.as_ref() == name.as_str()) else { continue };
-        let stamp = stamp(app_state, input).await;
-        // held while reading, so that two requests don't read the same input twice
-        let mut cache = CACHE.lock().await;
-        let items = match cache.get_mut(name).filter(|c| c.stamp == stamp) {
-            Some(cached) => {
-                cached.used = Instant::now();
-                Arc::clone(&cached.items)
-            }
-            None => {
-                let items = Arc::new(read_items(app_state, input).await);
-                cache.insert(name.clone(), Cached { stamp, used: Instant::now(), items: Arc::clone(&items) });
-                tokio::spawn(forget_later(name.clone()));
-                items
-            }
-        };
-        result.push((name.clone(), items));
+        let (app_state, input) = (Arc::clone(app_state), Arc::clone(input));
+        reading.push((name.clone(), tokio::spawn(async move { items_of(&app_state, &input).await })));
+    }
+    let mut result = vec![];
+    for (name, items) in reading {
+        match items.await {
+            Ok(items) => result.push((name, items)),
+            Err(err) => error!("Reading the items of input {name} failed: {err}"),
+        }
     }
     result
 }
 
-async fn forget_later(name: String) {
+async fn items_of(app_state: &AppState, input: &ConfigInput) -> StoredItems {
+    let stamp = stamp(app_state, input).await;
+    let slot = Arc::clone(CACHE.lock().await.entry(input.name.to_string()).or_default());
+    // held while reading, so that two requests don't read the same input twice
+    let mut cached = slot.lock().await;
+    if let Some(cached) = cached.as_mut().filter(|c| c.stamp == stamp) {
+        cached.used = Instant::now();
+        return Arc::clone(&cached.items);
+    }
+    let items = Arc::new(read_items(app_state, input).await);
+    if cached.replace(Cached { stamp, used: Instant::now(), items: Arc::clone(&items) }).is_none() {
+        tokio::spawn(forget_later(Arc::clone(&slot)));
+    }
+    items
+}
+
+async fn forget_later(slot: Slot) {
     loop {
         tokio::time::sleep(KEEP_ITEMS / 3).await;
-        let mut cache = CACHE.lock().await;
-        if cache.get(&name).is_none_or(|c| c.used.elapsed() > KEEP_ITEMS) {
-            cache.remove(&name);
+        let mut cached = slot.lock().await;
+        if cached.as_ref().is_none_or(|c| c.used.elapsed() > KEEP_ITEMS) {
+            *cached = None;
             return;
         }
     }
@@ -255,7 +267,7 @@ async fn open(
     }
 }
 
-async fn loaded(app_state: &AppState, target: Option<&str>) -> Result<(MapperFiles, wizard::Config, Vec<(String, StoredItems)>), String> {
+async fn loaded(app_state: &Arc<AppState>, target: Option<&str>) -> Result<(MapperFiles, wizard::Config, Vec<(String, StoredItems)>), String> {
     let files = files(app_state);
     let config = wizard::Config::load(&files)?;
     let items = stored_items(app_state, &config.inputs(target)?).await;
@@ -292,7 +304,10 @@ async fn show(
     axum::extract::Json(request): axum::extract::Json<WizardPreviewRequestDto>,
 ) -> Response {
     let result = async {
-        let (files, config, items) = loaded(&app_state, request.draft.target.as_deref()).await?;
+        let files = files(&app_state);
+        let config = wizard::Config::load(&files)?;
+        let names = config.needed_inputs(request.draft.target.as_deref(), &[&request.draft.text])?;
+        let items = stored_items(&app_state, &names).await;
         heavy(move || preview::preview(&files, &config, &request, &items)).await
     };
     match result.await {
@@ -332,7 +347,16 @@ async fn save(
     };
     let mut result = WizardSaveResultDto { name: saved.name.clone(), files: saved.diff, ..Default::default() };
     if save.dry_run {
-        let names = match saved.before.inputs(save.draft.target.as_deref()) {
+        // the filter as it was can use other inputs than the new one
+        let old = match (&save.draft.old, save.draft.target.as_deref()) {
+            (Some(old), _) => Some(format!("!{old}!")),
+            (None, Some(target)) if save.draft.inline => {
+                saved.before.target(target).ok().map(|t| service::filter_text(t).to_string())
+            }
+            _ => None,
+        };
+        let texts: Vec<&str> = old.as_deref().into_iter().chain([save.draft.text.as_str()]).collect();
+        let names = match saved.before.needed_inputs(save.draft.target.as_deref(), &texts) {
             Ok(names) => names,
             Err(err) => return bad(&err),
         };

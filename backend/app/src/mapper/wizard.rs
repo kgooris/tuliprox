@@ -154,6 +154,33 @@ impl Config {
         }
     }
 
+    /// The inputs these filters can let something through of; all of them when that can't be told.
+    pub fn needed_inputs(&self, target: Option<&str>, texts: &[&str]) -> Result<Vec<String>, String> {
+        let all = self.inputs(target)?;
+        if all.len() < 2 || target.is_some_and(|name| self.target(name).map_or(true, changed_names)) {
+            return Ok(all);
+        }
+        let Ok(templates) = self.prepared() else { return Ok(all) };
+        let mut found: HashSet<String> = HashSet::new();
+        let mut seen: HashSet<String> = HashSet::new();
+        let mut todo: Vec<String> = texts.iter().map(ToString::to_string).collect();
+        while let Some(text) = todo.pop() {
+            let Ok(tree) = FilterTree::read(&text, &templates, &all) else { return Ok(all) };
+            if tree.is_empty() || tree.all_inputs() {
+                return Ok(all);
+            }
+            found.extend(tree.input_names());
+            for name in tree.refs.into_iter().filter(|name| seen.insert(name.clone())) {
+                match self.all_templates().find(|t| t.name == name).map(|t| &t.value) {
+                    Some(TemplateValue::Single(text)) => todo.push(text.clone()),
+                    _ => return Ok(all),
+                }
+            }
+        }
+        let needed: Vec<String> = all.iter().filter(|name| found.contains(*name)).cloned().collect();
+        Ok(if needed.is_empty() { all } else { needed })
+    }
+
     fn mapping(&self, id: &str) -> Option<&MappingDto> {
         self.mappings.iter().flat_map(|(_, dto)| &dto.mappings.mapping).find(|m| m.id == id)
     }
@@ -1430,6 +1457,30 @@ sources:
         assert_eq!(plan_save(&files, &again).expect("plan").changes, vec![]);
         // and Tuliprox can run it
         runnable_target(&config, "my_tv", Some("living_room"), &again.layout, &[]).expect("runs");
+    }
+
+    #[test]
+    fn only_the_inputs_of_the_filter_are_read() {
+        let (_dir, files) = setup("needed");
+        let mut config = Config::load(&files).expect("config");
+        let more: Vec<_> = ["demo_movies", "demo_all"]
+            .iter()
+            .map(|name| shared::model::ConfigInputDto { name: (*name).into(), ..config.sources.inputs[0].clone() })
+            .collect();
+        config.sources.inputs.extend(more);
+        let templates = config.sources.templates.get_or_insert_with(Vec::new);
+        templates.push(template("one", TemplateValue::Single(r#"Input ~ "^demo_live$" AND Type = live"#.into())));
+        let needed = |texts: &[&str]| config.needed_inputs(None, texts).expect("inputs");
+        let all = ["demo_live", "demo_movies", "demo_all"];
+        assert_eq!(needed(&[r#"Input ~ "^demo_live$" AND Group ~ "XX""#]), ["demo_live"]);
+        assert_eq!(needed(&["!one!"]), ["demo_live"]);
+        assert_eq!(needed(&["!one!", r#"Input ~ "^demo_all$""#]), ["demo_live", "demo_all"]);
+        assert_eq!(needed(&[r#"(!one!) OR (Input ~ "^demo_movies$")"#]), ["demo_live", "demo_movies"]);
+        assert_eq!(needed(&[r#"NOT Input ~ "^demo_all$""#]), ["demo_live", "demo_movies"]);
+        assert_eq!(needed(&[r#"(Input ~ "^demo_live$") OR (Type = vod)"#]), all);
+        assert_eq!(needed(&["Type = live"]), all);
+        assert_eq!(needed(&[""]), all);
+        assert_eq!(needed(&["Group ~ \"("]), all);
     }
 
     #[test]
