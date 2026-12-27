@@ -384,8 +384,13 @@ impl Component for Inner {
 }
 
 /// What a column is for.
-fn intro(title: &str, text: &str) -> Html {
-    html! { <div class="intro"><h2>{ title }</h2><p class="dim">{ text }</p></div> }
+fn intro(title: &str, text: &str, sum: &str, below: &str) -> Html {
+    html! {
+        <div class="intro">
+            <div class="grow"><h2>{ title }</h2><p class="dim">{ text }</p></div>
+            <div class="sum"><b>{ sum }</b><small class="dim">{ below }</small></div>
+        </div>
+    }
 }
 
 fn header(u: &Ui) -> Html {

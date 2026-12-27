@@ -28,10 +28,22 @@ pub fn move_item(layout: &mut WizardLayout, kind: WizardKind, ids: &[u32], from:
     if from == to || from >= ids.len() || to >= ids.len() {
         return;
     }
-    let order = layout.order_mut(kind);
-    let new = moved(ids, &order.items, from, to);
-    order.items.retain(|id| !ids.contains(id));
-    order.items.extend(new);
+    place_items(layout, kind, ids, &[ids[from]], if to > from { to + 1 } else { to });
+}
+
+/// Puts the items `moving` before place `at` of a group. `shown` are the items of that group as they
+/// are shown; what is moved can be one of them or come from another group.
+pub fn place_items(layout: &mut WizardLayout, kind: WizardKind, shown: &[u32], moving: &[u32], at: usize) {
+    let (before, after) = shown.split_at(at.min(shown.len()));
+    let stays = |id: &&u32| !moving.contains(id);
+    let mut list: Vec<u32> = before.iter().filter(stays).chain(moving).chain(after.iter().filter(stays)).copied().collect();
+    let placed = &mut layout.order_mut(kind).items;
+    // by hand up to the last place that changed or was made by hand before
+    let last = list.iter().rposition(|id| moving.contains(id) || (shown.contains(id) && placed.contains(id)));
+    let origin = shown.iter().rposition(|id| moving.contains(id));
+    list.truncate(last.max(origin).map_or(0, |x| x + 1));
+    placed.retain(|id| !shown.contains(id) && !moving.contains(id));
+    placed.extend(list);
 }
 
 /// Name of a group after the whole-group changes.
@@ -109,6 +121,22 @@ mod tests {
         assert_eq!(layout.live.items, [2, 1, 8, 9, 7]);
         move_item(&mut layout, LIVE, &[2, 1, 3, 4], 3, 1);
         assert_eq!(layout.live.items, [8, 9, 7, 2, 4, 1, 3]);
+    }
+
+    #[test]
+    fn items_can_be_put_at_a_place_in_a_group() {
+        let mut layout = WizardLayout::default();
+        // from another group, between the second and the third
+        place_items(&mut layout, LIVE, &[1, 2, 3, 4], &[9], 2);
+        assert_eq!(layout.live.items, [1, 2, 9]);
+        // several at once, in the order they are given
+        place_items(&mut layout, LIVE, &[1, 2, 9, 3, 4], &[9, 4], 0);
+        assert_eq!(layout.live.items, [9, 4, 1, 2, 3]);
+        // to the end, and to an empty group
+        place_items(&mut layout, LIVE, &[9, 4, 1, 2, 3], &[9], 5);
+        assert_eq!(layout.live.items, [4, 1, 2, 3, 9]);
+        place_items(&mut layout, LIVE, &[], &[4], 0);
+        assert_eq!(layout.live.items, [1, 2, 3, 9, 4]);
     }
 
     #[test]

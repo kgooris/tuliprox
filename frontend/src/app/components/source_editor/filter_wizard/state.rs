@@ -4,8 +4,8 @@ use super::{k, layout_edit};
 use shared::foundation::filter_tree::{self, CellKey, Entry, FilterTree, PatternOp, Pick};
 use shared::foundation::prepare_templates;
 use shared::model::{
-    PatternTemplate, TemplateValue, WizardAutoOrder, WizardConvertDto, WizardDirection, WizardDraftDto, WizardGroupDto, WizardKind, WizardLayout, WizardOpenDto,
-    WizardOverviewDto, WizardPreviewDto, WizardPreviewRequestDto, WizardSaveResultDto, WizardScriptDto, WizardTargetDto,
+    PatternTemplate, TemplateValue, WizardAutoOrder, WizardConvertDto, WizardDirection, WizardDraftDto, WizardGroupDto, WizardItemDto, WizardKind, WizardLayout,
+    WizardOpenDto, WizardOverviewDto, WizardPreviewDto, WizardPreviewRequestDto, WizardSaveResultDto, WizardScriptDto, WizardTargetDto,
 };
 use std::{
     collections::{BTreeMap, BTreeSet, HashSet},
@@ -69,7 +69,7 @@ pub enum ScriptChoice {
 #[derive(Clone, Debug, PartialEq)]
 pub enum Dragged {
     Group(usize),
-    Item { group: String, index: usize },
+    Item { group: String, index: usize, copy: bool },
 }
 
 pub struct Wizard {
@@ -685,20 +685,71 @@ impl Wizard {
         self.changed = true;
     }
 
-    /// Drops an item of one group on another group.
-    pub fn drag_to_group(&mut self, from: &str, index: usize, to: &str) {
-        let item = self.preview.as_ref().and_then(|p| p.own.iter().find(|g| g.name == from)).and_then(|g| g.items.as_ref()?.get(index));
-        let Some((input, id, natural)) = item.and_then(|i| Some((i.input.clone(), i.id?, i.from.clone()))) else { return };
-        if from == to {
+    /// Drops an item on a group, or before place `at` of a group (its own or another one).
+    pub fn drop_item(&mut self, from: &str, index: usize, to: &str, at: Option<usize>) {
+        let kind = self.kind;
+        let own = self.preview.as_ref().map(|p| p.own.as_slice()).unwrap_or_default();
+        let Some(item) = own.iter().find(|g| g.name == from).and_then(|g| g.items.as_ref()?.get(index)) else { return };
+        let key = |i: &WizardItemDto| Some((i.input.clone(), i.id?, i.from.clone()));
+        let Some(one) = key(item) else { return };
+        // a copy belongs to its group; the group of an item itself is no other place
+        if (item.copy && from != to) || (from == to && at.is_none()) {
             return;
         }
-        let dropped = (input, id, natural);
         // dragging one of the selected items takes them all along
-        if !self.selected.contains(&dropped) {
-            self.selected.clear();
+        let together = !item.copy && self.selected.contains(&one);
+        if !together && from == to && at.is_some_and(|at| at == index || at == index + 1) {
+            return;
         }
-        self.selected.insert(dropped);
-        self.put_selected(to, false);
+        let (copy, selected) = (item.copy, &self.selected);
+        let moves = |group: &str, i: &WizardItemDto| {
+            let Some(key) = key(i) else { return false };
+            if together { !i.copy && selected.contains(&key) } else { group == from && i.copy == copy && key == one }
+        };
+        let moving: Vec<(String, WizardItemDto)> = own
+            .iter()
+            .flat_map(|g| g.items.iter().flatten().filter(|i| moves(&g.name, i)).map(|i| (g.name.clone(), i.clone())))
+            .collect();
+        let shown: Vec<&WizardItemDto> = own.iter().filter(|g| g.name == to).flat_map(|g| g.items.iter().flatten()).collect();
+        let before = at.unwrap_or(shown.len()).min(shown.len());
+        // the place once the moved items are gone
+        let place = shown[..before].iter().filter(|i| !moves(to, i)).count();
+        if at.is_some() {
+            let ids: Option<Vec<u32>> = shown.iter().map(|i| i.id).collect();
+            let Some(ids) = ids else {
+                self.notice = Some(k("WIZARD.ITEMS_WITHOUT_A_NUMBER_IN_THEIR_ADDRESS_CAN").to_string());
+                return;
+            };
+            let moving: Vec<u32> = moving.iter().filter_map(|(_, i)| i.id).collect();
+            layout_edit::place_items(&mut self.layout, kind, &ids, &moving, before);
+        }
+        // what is selected in a closed group goes along too
+        let mut keys = if together { self.selected.clone() } else { BTreeSet::from([one]) };
+        for key in moving.iter().filter(|(group, _)| group == to).filter_map(|(_, i)| key(i)) {
+            keys.remove(&key);
+        }
+        for (input, id, natural) in keys {
+            let input = self.input_of(&input).map(str::to_string);
+            layout_edit::put(&mut self.layout, kind, input.as_deref(), id, &natural, to);
+        }
+        // shown at once; the server follows
+        for group in self.preview.iter_mut().flat_map(|p| &mut p.own) {
+            let gone = |i: &WizardItemDto| moving.iter().any(|(name, m)| *name == group.name && m == i);
+            if let Some(items) = group.items.as_mut() {
+                let old = items.len();
+                items.retain(|i| !gone(i));
+                group.total = group.total.saturating_sub(u32::try_from(old - items.len()).unwrap_or(0));
+            }
+            if group.name == to {
+                group.total += u32::try_from(moving.len()).unwrap_or(0);
+                if let Some(items) = group.items.as_mut() {
+                    items.splice(place..place, moving.iter().map(|(_, i)| i.clone()));
+                }
+            }
+        }
+        self.selected.clear();
+        self.open_own.insert((kind, to.to_string()));
+        self.changed = true;
     }
 
     pub fn remove_copy(&mut self, kind: WizardKind, input: &str, id: Option<u32>, group: &str) {
