@@ -383,6 +383,11 @@ impl Component for Inner {
     }
 }
 
+/// What a column is for.
+fn intro(title: &str, text: &str) -> Html {
+    html! { <div class="intro"><h2>{ title }</h2><p class="dim">{ text }</p></div> }
+}
+
 fn header(u: &Ui) -> Html {
     let w = u.w;
     let users = w.users();

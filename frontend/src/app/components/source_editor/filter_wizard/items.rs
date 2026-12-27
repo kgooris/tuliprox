@@ -3,6 +3,7 @@
 use super::{number, state::{Dragged, Modal, PatternAt, PatternForm, ScriptChoice, Wizard}, tabs::text_tags, Ui};
 use shared::foundation::filter_tree::{PatternOp, Pick};
 use shared::model::{WizardDirection, WizardItemDto, WizardKind, WizardPreviewGroupDto};
+use web_sys::HtmlImageElement;
 use yew::prelude::*;
 
 /// Groups drawn at once; the search finds the others.
@@ -95,8 +96,12 @@ fn provider(u: &Ui) -> Html {
     };
     html! {
         <section class="card" aria-label={u.t("WIZARD.FROM_THE_PROVIDER")}>
+            { super::intro(&u.t(match kind {
+                WizardKind::Live => "WIZARD.CHOOSE_THE_CHANNELS",
+                WizardKind::Vod => "WIZARD.CHOOSE_THE_MOVIES",
+                WizardKind::Series => "WIZARD.CHOOSE_THE_SERIES",
+            }), &u.t("WIZARD.OPEN_A_GROUP_TO_PICK_SINGLE_ITEMS")) }
             <div class="head">
-                <h2>{ u.t("WIZARD.FROM_THE_PROVIDER") }</h2>
                 <input type="search" placeholder={u.t("WIZARD.SEARCH_GROUPS_AND_NAMES")} aria-label={u.t("WIZARD.SEARCH_GROUPS_AND_NAMES")}
                     value={w.search_provider.clone()} oninput={u.typed(|w, v| w.search_provider = v)} />
             </div>
@@ -127,10 +132,25 @@ fn provider_item(u: &Ui, group: &str, item: &WizardItemDto) -> Html {
         <label class="row" key={format!("{}{:?}{}", item.input, item.id, item.name)}>
             <input type="checkbox" checked={item.chosen} disabled={item.id.is_none()}
                 onchange={u.ticked(move |w, on| if let Some(id) = of.id { w.toggle_item(&of.input, &group, id, &of.name, on); })} />
+            { logo(item) }
             <span class="name">{ &item.name }</span>
             if item.id.is_none() { <span class="tag" title={u.t("WIZARD.ITS_ADDRESS_HAS_NO_NUMBER_SO_ONLY_THE_WHOLE")}>{ u.t("WIZARD.GROUP_ONLY") }</span> }
         </label>
     }
+}
+
+fn logo(item: &WizardItemDto) -> Html {
+    const MISSING: &str = "assets/missing-logo.svg";
+    let src = if item.logo.is_empty() { MISSING.to_string() } else { item.logo.to_string() };
+    let onerror = Callback::from(|e: Event| {
+        if let Some(img) = e.target_dyn_into::<HtmlImageElement>() {
+            if !img.src().ends_with(MISSING) {
+                img.set_src(MISSING);
+            }
+        }
+    });
+    // the name is next to it
+    html! { <img class="logo" alt="" {src} loading="lazy" draggable="false" {onerror} /> }
 }
 
 fn flip<T: std::hash::Hash + Eq>(set: &mut std::collections::HashSet<T>, value: T) {
@@ -185,8 +205,8 @@ fn own(u: &Ui) -> Html {
     let rules = w.layout.rules.clone();
     html! {
         <section class="card" aria-label={u.t("WIZARD.YOUR_LIST")}>
+            { super::intro(&u.t("WIZARD.YOUR_LIST_PUT_IT_IN_ORDER"), &u.t("WIZARD.DRAG_GROUPS_AND_ITEMS_OR_USE_THE_ARROWS")) }
             <div class="head">
-                <h2>{ u.t("WIZARD.YOUR_LIST") }</h2>
                 <input type="search" placeholder={u.t("WIZARD.SEARCH_YOUR_LIST")} aria-label={u.t("WIZARD.SEARCH_YOUR_LIST")}
                     value={w.search_own.clone()} oninput={u.typed(|w, v| w.search_own = v)} />
                 <button type="button" onclick={u.act(|w| w.open_sort(None))}>{ u.t("WIZARD.SORT_ALL") }{ if has_order { " ✓" } else { "" } }</button>
@@ -296,6 +316,7 @@ fn own_item(u: &Ui, group: &str, at: usize, of: usize, item: &WizardItemDto, mov
                     if on { w.selected.insert(key.clone()); } else { w.selected.remove(key); }
                 })} />
             <span class="num">{ at + 1 }</span>
+            { logo(item) }
             <span class="name">{ &item.name }</span>
             if item.copy {
                 <span class="tag in">{ u.t("WIZARD.ALSO_HERE") }</span>

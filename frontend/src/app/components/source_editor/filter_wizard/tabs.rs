@@ -334,9 +334,9 @@ pub fn group(u: &Ui) -> Html {
         }
         <div class="two">
             <section class="card" aria-label={u.t("WIZARD.GROUPS")}>
+                { super::intro(&u.t("WIZARD.SELECT_AND_SEARCH_THE_GROUPS"), &u.t("WIZARD.TICK_A_GROUP_TO_ADD_IT_TO_THE_FILTER")) }
                 <div class="head">
-                    <h2>{ if w.tree.cells.len() > 1 { u.t("WIZARD.GROUPS") } else { cell_name(u, &key) } }</h2>
-                    <span class="count">{ count }</span>
+                    <span class="part"><b>{ cell_name(u, &key) }</b><span class="count">{ count }</span></span>
                     <input type="search" placeholder={u.t("WIZARD.SEARCH_GROUPS")} aria-label={u.t("WIZARD.SEARCH_GROUPS")} value={w.search_groups.clone()}
                         oninput={u.typed(|w, v| { w.search_groups = v; w.shown_groups = PAGE; })} />
                 </div>
@@ -362,7 +362,7 @@ pub fn group(u: &Ui) -> Html {
                 </div>
             </section>
             <section class="card" aria-label={u.t("WIZARD.RULES")}>
-                <div class="head"><h2>{ u.t("WIZARD.RULES") }</h2><span class="dim">{ u.t("WIZARD.CHOOSE_GROUPS_BY_A_PART_OF_THEIR_NAME") }</span></div>
+                { super::intro(&u.t("WIZARD.ADD_YOUR_OWN_CUSTOM_RULES"), &u.t("WIZARD.ADD_GROUPS_BY_A_PART_OF_THEIR_NAME")) }
                 <div class="scroll">
                     if rules.is_empty() { <p class="empty">{ u.t("WIZARD.NO_RULES_TICK_GROUPS_ON_THE_LEFT_OR_ADD_A") }</p> }
                     { for rules }

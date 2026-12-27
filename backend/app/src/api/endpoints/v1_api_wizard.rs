@@ -15,9 +15,10 @@ use axum::response::{IntoResponse, Response};
 use log::error;
 use shared::model::{
     ConfigTargetDto, DeduplicateKeep, InputType, PlaylistItem, TargetOutputDto, WizardConvertRequestDto, WizardDeleteDto, WizardInputDto, WizardKind,
-    WizardOpenDto, WizardOpenRequestDto, WizardOverviewDto, WizardPreviewRequestDto, WizardSaveDto,
+    WizardOpenDto, WizardOpenRequestDto, WizardOverviewDto, WizardPreviewDto, WizardPreviewRequestDto, WizardSaveDto,
     WizardSaveResultDto, WizardStep, WizardTargetDto, XtreamCluster,
 };
+use shared::utils::{concat_path, concat_path_leading_slash, seal_web_ui_resource_url};
 use std::collections::HashMap;
 use std::path::PathBuf;
 use std::sync::{Arc, LazyLock};
@@ -299,6 +300,17 @@ async fn groups(
     }
 }
 
+/// Logos go through this server, like in the playlist explorer: the browser never sees where they come from.
+fn hide_logo_addresses(secret: &[u8; 16], resource_url: &str, result: &mut WizardPreviewDto) {
+    for item in result.provider.iter_mut().chain(&mut result.own).flat_map(|g| g.items.iter_mut().flatten()) {
+        if item.logo.starts_with("http://") || item.logo.starts_with("https://") {
+            item.logo = concat_path(resource_url, &seal_web_ui_resource_url(secret, &item.logo)).into();
+        } else if !item.logo.starts_with('/') {
+            item.logo = "".into();
+        }
+    }
+}
+
 async fn show(
     axum::extract::State(app_state): State,
     axum::extract::Json(request): axum::extract::Json<WizardPreviewRequestDto>,
@@ -308,7 +320,12 @@ async fn show(
         let config = wizard::Config::load(&files)?;
         let names = config.needed_inputs(request.draft.target.as_deref(), &[&request.draft.text])?;
         let items = stored_items(&app_state, &names).await;
-        heavy(move || preview::preview(&files, &config, &request, &items)).await
+        let mut result = heavy(move || preview::preview(&files, &config, &request, &items)).await?;
+        let config = app_state.app_config.config.load();
+        let web_ui_path = config.web_ui.as_ref().and_then(|w| w.path.as_deref()).unwrap_or_default();
+        let resource_url = concat_path_leading_slash(web_ui_path, "api/v1/playlist/resource");
+        hide_logo_addresses(&app_state.get_encrypt_secret(), &resource_url, &mut result);
+        Ok::<_, String>(result)
     };
     match result.await {
         Ok(result) => axum::Json(result).into_response(),

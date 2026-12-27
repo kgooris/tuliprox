@@ -2,6 +2,7 @@
 
 use crate::model::ConfigSortRuleDto;
 use serde::{Deserialize, Serialize};
+use std::sync::Arc;
 
 /// The part of a provider playlist an item belongs to.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Hash, PartialOrd, Ord, Serialize, Deserialize)]
@@ -301,6 +302,9 @@ pub struct WizardItemDto {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub id: Option<u32>,
     pub name: String,
+    /// address the browser can ask, empty without a logo
+    #[serde(default, with = "crate::utils::arc_str_serde", skip_serializing_if = "str::is_empty")]
+    pub logo: Arc<str>,
     /// provider side: it is in the filter; own list: always true
     pub chosen: bool,
     /// own list: group before the wizard's own moves

@@ -466,6 +466,27 @@
     min-height: 0;
   }
 
+  // the title of a column and what to do there
+  .intro {
+    padding: 12px 12px 0;
+
+    h2 {
+      font-size: 1.25em;
+    }
+
+    p {
+      margin: 2px 0 0;
+    }
+  }
+
+  .part {
+    flex: 1 0 100%;
+    display: flex;
+    flex-wrap: wrap;
+    gap: 4px 10px;
+    align-items: baseline;
+  }
+
   .head {
     display: flex;
     flex-wrap: wrap;
@@ -588,6 +609,19 @@
 
   .group .ex {
     padding: 0 10px 5px;
+  }
+
+  // items stand below the name of their group
+  .group > .row {
+    padding-left: 38px;
+    font-size: 0.9em;
+  }
+
+  .logo {
+    flex: none;
+    width: 28px;
+    height: 20px;
+    object-fit: contain;
   }
 
   .foot2 {
