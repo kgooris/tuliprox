@@ -12,7 +12,7 @@ pub fn items(u: &Ui) -> Html {
     let w = u.w;
     let kinds = w.shown_kinds();
     if kinds.is_empty() {
-        return html! { <div class="card pad narrow">{ u.t("WIZARD.CHOOSE_GROUPS_FIRST_TAB_3") }</div> };
+        return html! { <div class="card pad form">{ u.t("WIZARD.CHOOSE_GROUPS_FIRST_TAB_3") }</div> };
     }
     let count = |kind| {
         w.preview.as_ref().map_or(0, |p| match kind {

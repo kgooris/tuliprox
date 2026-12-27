@@ -361,7 +361,7 @@ impl Component for Inner {
                 { tab_cards(&u) }
                 <div role="tabpanel" id="tp-wiz-panel" aria-labelledby={format!("tp-wiz-tab{}", self.w.tab)} class="panel">
                     if let Some(err) = &self.w.unreadable {
-                        <div class="card pad narrow">
+                        <div class="card pad form">
                             <h2>{ u.t("WIZARD.THE_TABS_CAN_T_SHOW_THIS_FILTER") }</h2>
                             <p class="bad">{ err }</p>
                             <p>{ u.t("WIZARD.IT_KEEPS_WORKING_AS_IT_IS_YOU_CAN_CHANGE_IT") }</p>

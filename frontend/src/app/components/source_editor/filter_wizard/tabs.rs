@@ -13,7 +13,7 @@ pub fn input(u: &Ui) -> Html {
     let target = w.target.clone();
     let unknown = chosen.iter().filter(|n| !w.overview.inputs.iter().any(|i| i.name == **n));
     html! {
-        <div class="card pad narrow">
+        <div class="card pad form">
             if w.is_new() && !w.request.from_sources {
                 <h2>{ u.t("WIZARD.WHICH_TARGET_IS_IT_FOR") }</h2>
                 <div class="bar">{ u.target_select() }
@@ -65,7 +65,7 @@ pub fn kind(u: &Ui) -> Html {
     let w = u.w;
     let rows = w.cell_inputs();
     if rows.is_empty() {
-        return html! { <div class="card pad narrow">{ u.t("WIZARD.CHOOSE_AN_INPUT_FIRST_TAB_1") }</div> };
+        return html! { <div class="card pad form">{ u.t("WIZARD.CHOOSE_AN_INPUT_FIRST_TAB_1") }</div> };
     }
     let part = |input: Option<String>| {
         let any = w.tree.cells.contains_key(&CellKey { input: input.clone(), kind: None });
@@ -103,7 +103,7 @@ pub fn kind(u: &Ui) -> Html {
         }
     };
     html! {
-        <div class="card pad narrow">
+        <div class="card pad form">
             <h2>{ u.t("WIZARD.WHAT_DO_YOU_WANT_FROM_IT") }</h2>
             { for rows.into_iter().map(part) }
         </div>
@@ -254,7 +254,7 @@ fn rule_card(u: &Ui, at: usize, entry: &Entry, groups: &[(WizardKind, String, u3
 pub fn group(u: &Ui) -> Html {
     let w = u.w;
     let Some(key) = w.current_cell() else {
-        return html! { <div class="card pad narrow">{ u.t("WIZARD.CHOOSE_AN_INPUT_AND_A_TYPE_FIRST") }</div> };
+        return html! { <div class="card pad form">{ u.t("WIZARD.CHOOSE_AN_INPUT_AND_A_TYPE_FIRST") }</div> };
     };
     let empty = vec![];
     let list = w.tree.cells.get(&key).unwrap_or(&empty);
