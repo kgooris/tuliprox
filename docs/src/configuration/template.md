@@ -9,6 +9,8 @@ This leads to unreadable and highly unmaintainable configurations. Tuliprox solv
 You define complex strings or regex patterns exactly once. Afterward, you can invoke them in all other configuration files
 (like `source.yml` or `mapping.yml`) by wrapping the template name in exclamation marks: `!MACRO_NAME!`.
 
+To build filters without writing them by hand, use the [Templates screen of the Web UI](./filter-wizard.md).
+
 ---
 
 ## Top-level entries

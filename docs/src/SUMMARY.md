@@ -31,6 +31,7 @@
       - [Failover Groups: Settings Reference](./configuration/failover-groups-settings.md)
   - [api-proxy.yml (Server, Users & RBAC)](./configuration/api-proxy.md)
   - [template.yml (Macros & Regex)](./configuration/template.md)
+    - [Filters in the Web UI](./configuration/filter-wizard.md)
   - [mapping.yml (Mapper DSL & Logic)](./configuration/mapping-dsl.md)
   - [Playlist Item Overrides & Playlist Explorer](./configuration/playlist-overrides.md)
   - [Secrets & Environment Variables](./configuration/secrets.md)
