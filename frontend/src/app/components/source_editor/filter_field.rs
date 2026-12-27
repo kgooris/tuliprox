@@ -39,7 +39,8 @@ pub fn FilterField(props: &FilterFieldProps) -> Html {
             on_open.emit(FilterRequest { name: name.clone(), target: Some(target.clone()), inline, text: None, from_sources: true });
         })
     };
-    let names = filter_names(&props.filter);
+    // a new target has no filter yet: that is an empty choice, not a filter written in the target
+    let names = if props.filter.trim().is_empty() { Some(Vec::new()) } else { filter_names(&props.filter) };
     let set = {
         let on_change = props.on_change.clone();
         move |names: Vec<String>| on_change.emit(filter_of_names(&names))
