@@ -167,15 +167,20 @@ pub fn TemplatesView() -> Html {
     let delete = {
         let (services, overview, message, dialog, load_counts) =
             (services.clone(), overview.clone(), message.clone(), dialog.clone(), load_counts.clone());
-        let (title, text) = (t("DELETE_TITLE"), t("DELETE_TEXT"));
+        let (title, text, in_use, empty) = (t("DELETE_TITLE"), t("DELETE_TEXT"), t("DELETE_IN_USE"), t("DELETE_LEAVES_EMPTY"));
         Callback::from(move |name: String| {
             let Some(current) = (*overview).clone() else { return };
+            let used_by = current.templates.iter().find(|x| x.name == name).map(|x| x.used_by.clone()).unwrap_or_default();
             let content = html! {
                 <div class="tp__tpl-confirm">
                     <div class="tp__tpl-confirm__icon"><AppIcon name="Warning" /></div>
                     <div class="tp__tpl-confirm__body">
                         <h3>{ title.clone() }</h3>
                         <p>{ text.clone() } <span class="tp__tpl-confirm__name">{ name.clone() }</span></p>
+                        if !used_by.is_empty() {
+                            <p>{ in_use.clone() }{ for used_by.iter().map(|n| html! { <span class="tp__tpl-confirm__name">{ n.clone() }</span> }) }</p>
+                            <p>{ empty.clone() }</p>
+                        }
                     </div>
                 </div>
             };
@@ -242,7 +247,7 @@ pub fn TemplatesView() -> Html {
                     if locked { <span class="tag" title={t("READONLY_HINT")}>{ format!("🔒 {}", x.location) }</span> }
                     else {
                         <button type="button" onclick={edit}>{ t("EDIT") }</button>
-                        <button type="button" disabled={used} title={if used { t("DELETE_BLOCKED") } else { String::new() }} onclick={on_delete}>{ t("DELETE") }</button>
+                        <button type="button" onclick={on_delete}>{ t("DELETE") }</button>
                     }
                 </td>
             </tr>
