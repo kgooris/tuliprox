@@ -2,6 +2,16 @@
 
 ## Unreleased
 
+- **Filter wizard in the Web UI.** The new Templates screen lists every filter with its counts and the targets that use
+  it, and builds or edits a filter in four steps: input, type, group, and channels and order. Groups come in by ticks or
+  by rules such as "starts with", also for groups the provider adds later. Items can be moved to own groups and dragged
+  into order. Existing filters open in the same steps, and saving first shows the added and removed items and the lines
+  that change in each file. The filter field of a target in the Source Editor is now a list of these filters. See
+  `docs/src/configuration/filter-wizard.md`.
+
+- **`url: auto` for the EPG of an M3U input.** The guide address of an M3U playlist address that ends in `get.php` is now
+  `.../xmltv.php` instead of `.../get.php/xmltv.php`, which answered 404.
+
 - **Per-cluster reverse proxy stream buffer.** `reverse_proxy.stream.buffer` gains a `clusters` list
   (`live`, `vod`, `series`; catch-up counts as VOD). With `clusters: [live]`, only live streams allocate the
   RAM ring buffer; VOD, series, and catch-up streams are piped directly with no ring buffer, which saves RAM

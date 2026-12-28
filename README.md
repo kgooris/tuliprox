@@ -54,6 +54,9 @@ Everything can be set up and operated in the browser; the YAML files are written
 - **Setup wizard** - guided first start for main settings, sources, users, plugins, and MCP.
 - **Source Editor** - visual block editor for all input and target types, with drag and drop, block
   selection, batch editing, and bouquet whitelist/blacklist editing.
+- **Filter wizard** - build the filter of a target in four steps (input, type, group, channels and order)
+  without writing filter text: rules for new groups, own groups, drag and drop, and a preview before saving
+  (see [Filters in the Web UI](docs/src/configuration/filter-wizard.md)).
 - **Media server block** - pick Plex, Emby, Jellyfin, or Silo and only that server's fields appear.
 - **Failover Groups editor** - review automatic groups, correct them, and build your own.
 - **Editors for every area** - main settings, reverse proxy and streaming, connection admission,
@@ -428,6 +431,7 @@ The detailed documentation lives in Markdown under `docs/` and renders as a stat
   [Playlist Overrides](docs/src/configuration/playlist-overrides.md),
   [Metadata Update](docs/src/configuration/metadata-update.md),
   [Mapping and Templates](docs/src/configuration/template.md),
+  [Filters in the Web UI](docs/src/configuration/filter-wizard.md),
   [Player and Integration API](docs/src/player-api.md)
 - [Examples and Recipes](docs/src/examples-recipes.md),
   [Operations and Debugging](docs/src/operations-debugging.md),

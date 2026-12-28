@@ -24,6 +24,8 @@ That makes it usable both for IPTV players and for media-server-oriented workflo
 ## Playlist processing
 
 - filter channels and groups
+- build and edit filters step by step in the Web UI, with own groups and drag and drop, in the
+  [filter wizard](./configuration/filter-wizard.md)
 - manage target-specific group bouquets in whitelist or blacklist mode from the Source Editor
 - let users pick their own groups in the Web UI, as whitelist or as blacklist that shows new groups by default
 - let users order their Xtream categories (provider order, A-Z, Z-A, or custom)

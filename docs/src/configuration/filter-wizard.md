@@ -21,6 +21,8 @@ Everything is stored in your own configuration files, so you can still read and 
 
 ## The overview
 
+![Overview of the filters with their counts and the targets that use them](./images/filter-wizard/01-overview.png)
+
 The table shows every filter with:
 
 | Column | Meaning |
@@ -35,6 +37,8 @@ The table shows every filter with:
 - **Paste a filter…** turns an existing filter text into steps.
 - "matches everything" is a warning: the filter holds a pattern that matches every name. This often comes from a `|` at the end of a pattern.
 
+![Delete window that names the targets that use the filter](./images/filter-wizard/11-delete-in-use.png)
+
 ## The four steps
 
 A new filter opens step by step with **Next**. In an existing filter you can go to any step. The total at the top is counted again after every
@@ -42,14 +46,20 @@ change.
 
 ### 1. Input
 
+![Step 1: choose the target and the inputs](./images/filter-wizard/02-step-1-input.png)
+
 **All inputs** follows the target: an input that you link later counts too. With **Only these inputs**, the groups can differ per input. An
 input that is not linked to the target is greyed out; link it in **Sources** first.
 
 ### 2. Type
 
+![Step 2: choose live channels, movies and series](./images/filter-wizard/03-step-2-type.png)
+
 Choose live channels, movies and series, per input if you chose inputs. **All types** uses one list of groups for all of them.
 
 ### 3. Group
+
+![Step 3: ticked groups on the left, a rule with an exception on the right](./images/filter-wizard/04-step-3-groups.png)
 
 The left column, **Select groups**, lists the groups of the provider. If there is more than one input or type, buttons above the columns
 switch between them.
@@ -73,7 +83,10 @@ Unticking a group that a rule brings in makes an exception for that group.
 
 ### 4. Channels and order
 
-You can choose items without a target, but own groups and order belong to one; the screen asks for it. With several types, choose the type above the columns.
+![Step 4: the channels of the provider on the left, your own list on the right](./images/filter-wizard/06-step-4-your-list.png)
+
+You can choose items without a target, but own groups and order belong to one; the screen asks for it. With several types,
+choose the type above the columns.
 
 **The left column decides what is in the list:**
 
@@ -97,6 +110,18 @@ You can choose items without a target, but own groups and order belong to one; t
 
 Clear the search field of your list before you change the order.
 
+Selected channels, ready to move to a group of your own:
+
+![Four ticked channels with the button Move here](./images/filter-wizard/05-step-4-move-channels.png)
+
+Dragging a channel; the line shows where it lands:
+
+![A line between two channels while dragging](./images/filter-wizard/07-step-4-drag.png)
+
+An automatic order for one group:
+
+![Window with the sort order of a group](./images/filter-wizard/08-sort-a-group.png)
+
 What you place by hand comes first, then the automatic order, then the order of the provider. You only need to place the channels that matter
 to you: new channels come after them.
 
@@ -107,6 +132,8 @@ The order counts for Xtream and M3U outputs, not for STRM.
 **Save…** first shows what will happen: how many items are added and removed, and which lines change in which file. Nothing is written until you
 press **Save** in that window. A backup of each changed file is made first.
 
+![Save window with the number of items and the lines that change in each file](./images/filter-wizard/09-save.png)
+
 If you opened a filter from a target and other targets use it too, you choose where the change counts:
 
 - **Only target …** makes a copy with its own name for this target.
@@ -116,9 +143,15 @@ If you opened a filter from a target and other targets use it too, you choose wh
 
 The filter field of a target in **Sources** is a list of filters:
 
+![The filter field in the form of a target, with two filters](./images/filter-wizard/13-target-two-filters.png)
+
 - **Add a filter…** chooses an existing one. With several filters, an item passes if one of them lets it through.
 - **Edit** opens the filter in the Templates screen, with a button to go back to the target.
 - **+ New filter** starts a new one for this target.
+
+The filter opened with **Edit**, with the button back to the target at the top:
+
+![A filter opened from the target living_room](./images/filter-wizard/14-edit-from-target.png)
 
 A filter that is written in the target itself still works. When you edit it, it gets a name and moves to the templates on save.
 
