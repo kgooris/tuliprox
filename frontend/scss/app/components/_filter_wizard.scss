@@ -601,7 +601,8 @@
       font-size: 0.82em;
       font-weight: 600;
       color: var(--modest-text-color);
-      background: var(--card-background-color);
+      // the card color lets rows show through while scrolling, so the page color goes below it
+      background: linear-gradient(var(--card-background-color) 0 0), var(--background-color);
       border-bottom: 1px solid var(--border-color);
 
       .count {
@@ -908,6 +909,7 @@
   box-sizing: border-box;
   width: min(500px, 94vw);
   max-height: 90dvh;
+  margin: auto; // the general style of `dialog` moves it down, and a high one then ends below the screen
   padding: 18px;
   overflow: auto;
   overscroll-behavior: contain;
