@@ -13,6 +13,8 @@ use std::collections::{BTreeMap, HashMap, HashSet};
 
 /// Items sent for one group.
 const MAX_ITEMS: usize = 1000;
+/// Items sent per side for groups that are not open yet, so that opening one needs no question.
+const MAX_AHEAD: usize = 2000;
 /// Names in the list of what a save adds and removes.
 const MAX_NAMES: usize = 20;
 
@@ -177,10 +179,17 @@ pub fn preview(
     };
     let search_own = request.search_own.trim().to_lowercase();
     let mut chosen: HashSet<UUIDType> = HashSet::new();
+    // where the items of the own list are, to add what the provider side knows about them
+    let mut shown_at: HashMap<UUIDType, Vec<(usize, usize)>> = HashMap::new();
+    let mut ahead = MAX_AHEAD;
     for group in &list {
         let group_kind = kind_of(group.xtream_cluster);
         let mut out = WizardPreviewGroupDto { name: group.title.to_string(), ..Default::default() };
-        let is_open = request.open_own.iter().any(|o| *o == *group.title) || !search_own.is_empty();
+        let mut is_open = request.open_own.iter().any(|o| *o == *group.title) || !search_own.is_empty();
+        if !is_open && group_kind == request.kind && group.channels.len() <= ahead {
+            ahead -= group.channels.len();
+            is_open = true;
+        }
         let mut shown = vec![];
         for item in &group.channels {
             let copy = copies.contains(&item.header.uuid);
@@ -205,6 +214,9 @@ pub fn preview(
             }
             out.by_script |= !copy && provider_group.get(&item.header.uuid).is_some_and(|p| *p != from);
             if is_open && (search_own.is_empty() || matches_search(&item.header.name, &search_own)) {
+                if shown.len() < MAX_ITEMS {
+                    shown_at.entry(item.header.uuid).or_default().push((result.own.len(), shown.len()));
+                }
                 shown.push(WizardItemDto {
                     input: item.header.input_name.to_string(),
                     id: item_id(item),
@@ -213,6 +225,8 @@ pub fn preview(
                     chosen: true,
                     from: if copy { String::new() } else { from.to_string() },
                     copy,
+                    group: String::new(),
+                    also_in: vec![],
                 });
             }
         }
@@ -227,7 +241,7 @@ pub fn preview(
         }
     }
 
-    provider_side(request, &target, &items, &chosen, &mut result);
+    provider_side(request, &target, &items, &chosen, &shown_at, &mut result);
     Ok(result)
 }
 
@@ -237,6 +251,7 @@ fn provider_side(
     target: &ConfigTarget,
     items: &[StoredItems],
     chosen: &HashSet<UUIDType>,
+    shown_at: &HashMap<UUIDType, Vec<(usize, usize)>>,
     result: &mut WizardPreviewDto,
 ) {
     let search = request.search_provider.trim().to_lowercase();
@@ -247,6 +262,8 @@ fn provider_side(
     let mut groups: Vec<Collected> = vec![];
     let once = request.draft.target.is_none() && items.len() > 1;
     let mut known: HashMap<(usize, Option<u32>, &str), usize> = HashMap::new();
+    // place in the own list, and the same item here
+    let mut pairs: Vec<((usize, usize), (usize, usize))> = vec![];
     for item in lists.iter().flat_map(|l| l.iter()).filter(|i| kind(i) == request.kind) {
         let index = *at.entry(&item.header.group).or_insert_with(|| {
             let name = item.header.group.to_string();
@@ -256,13 +273,22 @@ fn provider_side(
         let entry = &mut groups[index];
         let id = item_id(item);
         let is_chosen = chosen.contains(&item.header.uuid);
+        let same = if once { known.get(&(index, id, &*item.header.name)).copied() } else { None };
+        if let Some(places) = shown_at.get(&item.header.uuid) {
+            pairs.extend(places.iter().map(|place| (*place, (index, same.unwrap_or(entry.items.len())))));
+        }
         if once {
             // the same item of a second input: chosen counts when one of them is
-            if let Some(shown) = known.get(&(index, id, &item.header.name)) {
-                if is_chosen && !entry.items[*shown].chosen {
-                    entry.items[*shown].chosen = true;
-                    entry.items[*shown].input = item.header.input_name.to_string();
+            if let Some(shown) = same {
+                let shown = &mut entry.items[shown];
+                let mut other = item.header.input_name.to_string();
+                if is_chosen && !shown.chosen {
+                    shown.chosen = true;
+                    std::mem::swap(&mut shown.input, &mut other);
                     entry.group.count += 1;
+                }
+                if other != shown.input && !shown.also_in.contains(&other) {
+                    shown.also_in.push(other);
                 }
                 continue;
             }
@@ -282,8 +308,19 @@ fn provider_side(
             chosen: is_chosen,
             from: String::new(),
             copy: false,
+            group: String::new(),
+            also_in: vec![],
         });
     }
+    for ((group, at), (index, same)) in pairs {
+        let Some(item) = result.own.get_mut(group).and_then(|g| g.items.as_mut()?.get_mut(at)) else { continue };
+        let (name, same) = (groups[index].name, &groups[index].items[same]);
+        if item.from != name {
+            item.group = name.to_string();
+        }
+        item.also_in = std::iter::once(&same.input).chain(&same.also_in).filter(|i| **i != item.input).cloned().collect();
+    }
+    let mut ahead = MAX_AHEAD;
     for mut entry in groups {
         let hit = !search.is_empty() && matches_search(entry.name, &search);
         if !search.is_empty() && !hit {
@@ -292,7 +329,12 @@ fn provider_side(
                 continue;
             }
         }
-        if !search.is_empty() && !hit || request.open_provider.iter().any(|o| o == entry.name) {
+        let mut is_open = !search.is_empty() && !hit || request.open_provider.iter().any(|o| o == entry.name);
+        if !is_open && search.is_empty() && entry.group.count > 0 && entry.items.len() <= ahead {
+            ahead -= entry.items.len();
+            is_open = true;
+        }
+        if is_open {
             entry.group.more = count(entry.items.len().saturating_sub(MAX_ITEMS));
             entry.items.truncate(MAX_ITEMS);
             entry.group.items = Some(entry.items);

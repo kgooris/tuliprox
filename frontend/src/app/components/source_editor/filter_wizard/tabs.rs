@@ -216,7 +216,7 @@ fn rule_card(u: &Ui, at: usize, entry: &Entry, groups: &[(WizardKind, String, u3
                         <button type="button" class="ghost" aria-label={u.t("WIZARD.EDIT_RULE")} onclick={u.act(move |w| w.modal = Some(Modal::Pattern(form.clone())))}>{ u.t("WIZARD.EDIT") }</button>
                     }
                     <button type="button" class="ghost" aria-label={u.t("WIZARD.REMOVE_RULE")}
-                        onclick={u.act(move |w| w.edit_cell(|list| { list.remove(at); }))}>{ "✕" }</button>
+                        onclick={u.act(move |w| { w.edit_cell(|list| { list.remove(at); }); w.settle_groups(); })}>{ "✕" }</button>
                 </span>
             </div>
             if alarm {
@@ -225,6 +225,7 @@ fn rule_card(u: &Ui, at: usize, entry: &Entry, groups: &[(WizardKind, String, u3
                         <button type="button" class="small" onclick={u.act(move |w| {
                             let fixed = filter_tree::literal_pipes(&pattern);
                             w.edit_cell(|list| filter_tree::set_pattern(list, at, &fixed));
+                            w.settle_groups();
                         })}>{ u.t("WIZARD.READ_AS_A_NORMAL_CHARACTER") }</button>
                     }
                 </div>
@@ -239,7 +240,7 @@ fn rule_card(u: &Ui, at: usize, entry: &Entry, groups: &[(WizardKind, String, u3
                                 <button type="button" class="ghost" title={u.t("WIZARD.CHANGE_THIS_EXCEPTION")}
                                     onclick={u.act(move |w| w.modal = Some(Modal::Pattern(form.clone())))}>{ say(u, except) }</button>
                                 <button type="button" class="ghost" aria-label={u.t("WIZARD.REMOVE_EXCEPTION")}
-                                    onclick={u.act(move |w| w.edit_cell(|list| { list[at].except.remove(i); }))}>{ "✕" }</button>
+                                    onclick={u.act(move |w| { w.edit_cell(|list| { list[at].except.remove(i); }); w.settle_groups(); })}>{ "✕" }</button>
                             </span>
                         }
                     }) }
@@ -268,21 +269,34 @@ pub fn group(u: &Ui) -> Html {
     let chosen: Vec<_> = groups.iter().filter(|g| !whole(&g.1).is_empty()).collect();
     let sum: u32 = chosen.iter().map(|g| g.2).sum();
     let count = u.f("WIZARD.N_OF_ALL", &[("n", &chosen.len()), ("all", &groups.len())]);
-    let shown: Vec<_> = groups
+    let is_rule = |e: &&Entry| matches!(e.pick, Pick::All | Pick::Rule(_));
+    let by_rule = chosen.iter().filter(|g| whole(&g.1).iter().any(is_rule)).count();
+    let (on_top, others): (Vec<_>, Vec<_>) = groups
         .iter()
         .filter(|g| {
             let name = g.1.to_lowercase();
             words.iter().all(|x| name.contains(x)) && (!w.only_chosen || !whole(&g.1).is_empty() || part(&g.1))
         })
-        .collect();
+        .partition(|g| w.stands_on_top(g.0, &g.1, !whole(&g.1).is_empty() || part(&g.1)));
+    let top_count = on_top.len();
+    let shown: Vec<_> = on_top.into_iter().chain(others).collect();
     let everything = list.iter().position(|e| e.pick == Pick::All && e.ids.is_none() && e.text.is_empty());
+    let mut below = vec![];
+    if everything.is_none() && !chosen.is_empty() {
+        below.push(u.f("WIZARD.N_TICKED", &[("n", &(chosen.len() - by_rule))]));
+        if by_rule > 0 {
+            below.push(u.f("WIZARD.N_BY_A_RULE", &[("n", &by_rule)]));
+        }
+    }
+    below.push(u.f("WIZARD.N_ITEMS", &[("n", &number(sum))]));
     let gone = list.iter().enumerate().filter_map(|(at, e)| match &e.pick {
         Pick::Group(name) if w.groups.is_some() && !names.contains(name) => Some((at, name)),
         _ => None,
     });
     let has_gone = gone.clone().next().is_some();
     let singles: usize = list.iter().filter(|e| e.pick == Pick::Items).filter_map(|e| e.ids.as_ref()).map(Vec::len).sum();
-    let rows = shown.iter().take(w.shown_groups).map(|(kind, name, n, provider)| {
+    let rows = shown.iter().take(w.shown_groups).enumerate().map(|(i, (kind, name, n, provider))| {
+        let kind = *kind;
         let by = whole(name);
         let single = by.is_empty() && part(name);
         let of = name.clone();
@@ -290,8 +304,10 @@ pub fn group(u: &Ui) -> Html {
         if by.iter().any(|e| e.pick == Pick::All) {
             why.push((true, u.t("WIZARD.ALL_GROUPS_2")));
         }
-        if by.iter().any(|e| matches!(e.pick, Pick::Rule(_))) {
-            why.push((true, u.t("WIZARD.BY_RULE")));
+        let by_rules: Vec<String> = by.iter().filter_map(|e| if let Pick::Rule(pattern) = &e.pick { Some(say(u, pattern)) } else { None }).collect();
+        if let Some(first) = by_rules.first() {
+            let more = by_rules.len() - 1;
+            why.push((true, if more > 0 { format!("{first} +{more}") } else { first.clone() }));
         }
         if why.is_empty() && !by.is_empty() {
             why.push((false, u.t("WIZARD.BY_TICK")));
@@ -299,20 +315,29 @@ pub fn group(u: &Ui) -> Html {
         if by.iter().any(|e| !e.text.is_empty() || !e.drop.is_empty()) || single {
             why.push((false, u.t("WIZARD.PARTLY")));
         }
-        html! {
+        let title = (!by_rules.is_empty()).then(|| by_rules.join("\n"));
+        let part_title = if i == 0 && top_count > 0 {
+            Some(u.t("WIZARD.IN_THE_FILTER"))
+        } else if i == top_count {
+            Some(u.t("WIZARD.OTHER_GROUPS"))
+        } else {
+            None
+        };
+        html! { <>
+            if let Some(text) = part_title { <h3 class="part">{ text }</h3> }
             <label class={classes!("row", (!why.is_empty()).then_some("on"))} key={format!("{}{name}", kind.as_str())}>
                 <input type="checkbox" checked={!by.is_empty()} ~indeterminate={single}
-                    onchange={u.ticked(move |w, on| w.edit_cell(|list| filter_tree::set_group(list, &of, on)))} />
+                    onchange={u.ticked(move |w, on| w.tick_group(kind, &of, on))} />
                 <span class="name">{ name }
                     if !provider.is_empty() { <small class="dim">{ format!("  ← {}", provider.join(", ")) }</small> }
                 </span>
-                <span class="dim">{ u.kind_name(*kind) }</span>
-                <span class="why">{ for why.into_iter().enumerate().map(|(i, (auto, text))| html! { <>
+                <span class="dim">{ u.kind_name(kind) }</span>
+                <span class="why" {title}>{ for why.into_iter().enumerate().map(|(i, (auto, text))| html! { <>
                     if i > 0 { { ", " } }<span class={if auto { "auto" } else { "dim" }}>{ text }</span>
                 </> }) }</span>
                 <span class="count">{ number(*n) }</span>
             </label>
-        }
+        </> }
     });
     let rules: Vec<Html> = list
         .iter()
@@ -342,7 +367,7 @@ pub fn group(u: &Ui) -> Html {
                 { for w.tree.cells.iter().map(|(x, entries)| {
                     let to = x.clone();
                     html! {
-                        <button type="button" aria-pressed={(*x == key).to_string()} onclick={u.act(move |w| { w.cell = Some(to.clone()); w.shown_groups = PAGE; })}>
+                        <button type="button" aria-pressed={(*x == key).to_string()} onclick={u.act(move |w| { w.cell = Some(to.clone()); w.settle_groups(); })}>
                             { cell_name(u, x) }if entries.is_empty() { <small>{ " · " }{ u.t("WIZARD.NOTHING_YET") }</small> }
                         </button>
                     }
@@ -351,13 +376,13 @@ pub fn group(u: &Ui) -> Html {
         }
         <div class="two">
             <section class="card" aria-label={u.t("WIZARD.GROUPS")}>
-                { super::intro(&u.t("WIZARD.SELECT_GROUPS"), &u.t("WIZARD.TICK_A_GROUP_TO_ADD_IT_TO_THE_FILTER"), &count, &u.f("WIZARD.N_ITEMS", &[("n", &number(sum))])) }
+                { super::intro(&u.t("WIZARD.SELECT_GROUPS"), &u.t("WIZARD.TICK_A_GROUP_TO_ADD_IT_TO_THE_FILTER"), &count, &below.join(" · ")) }
                 <div class="head">
                     <input type="search" placeholder={u.t("WIZARD.SEARCH_GROUPS")} aria-label={u.t("WIZARD.SEARCH_GROUPS")} value={w.search_groups.clone()}
-                        oninput={u.typed(|w, v| { w.search_groups = v; w.shown_groups = PAGE; })} />
+                        oninput={u.typed(|w, v| { w.search_groups = v; w.settle_groups(); })} />
                     <label><input type="checkbox" checked={w.only_chosen} onchange={u.ticked(|w, on| w.only_chosen = on)} />{ u.t("WIZARD.ONLY_CHOSEN") }</label>
                 </div>
-                <div class="scroll grid groups">
+                <div class="scroll grid groups" key={w.list_top}>
                     <div class="cols"><span></span><span>{ u.t("WIZARD.GROUP") }</span><span>{ u.t("WIZARD.TYPE") }</span><span>{ u.t("WIZARD.CHOSEN_BY") }</span><span class="count">{ u.t("WIZARD.ITEMS_2") }</span></div>
                     <label class={classes!("row", "all", everything.is_some().then_some("on"))}>
                         <input type="checkbox" checked={everything.is_some()} onchange={u.ticked(move |w, on| w.edit_cell(|list| {

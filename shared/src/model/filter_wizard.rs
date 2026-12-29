@@ -225,6 +225,9 @@ pub struct WizardOpenDto {
     pub layout: WizardLayout,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub scripts: Vec<WizardScriptDto>,
+    /// the target uses the filter, but not yet its groups and order; a save links them
+    #[serde(default)]
+    pub unlinked: bool,
 }
 
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
@@ -278,7 +281,8 @@ pub struct WizardPreviewRequestDto {
     pub draft: WizardDraftDto,
     #[serde(default)]
     pub kind: WizardKind,
-    /// groups whose items are wanted (provider side / own list)
+    /// groups whose items are wanted in any case (provider side / own list); the others come along
+    /// as long as there are not too many
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub open_provider: Vec<String>,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
@@ -313,6 +317,12 @@ pub struct WizardItemDto {
     /// own list: an extra copy (`favourites`)
     #[serde(default)]
     pub copy: bool,
+    /// own list: group as the filter sees it, when it is not `from`
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub group: String,
+    /// other inputs with the same item, which is shown once
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub also_in: Vec<String>,
 }
 
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
@@ -321,7 +331,7 @@ pub struct WizardPreviewGroupDto {
     /// provider side: chosen items; own list: all items
     pub count: u32,
     pub total: u32,
-    /// `None`: not asked for
+    /// `None`: not asked for, and too many to send without asking
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub items: Option<Vec<WizardItemDto>>,
     /// more items than are sent

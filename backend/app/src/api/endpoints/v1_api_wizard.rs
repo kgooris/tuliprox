@@ -260,10 +260,13 @@ async fn open(
     axum::extract::State(app_state): State,
     axum::extract::Json(request): axum::extract::Json<WizardOpenRequestDto>,
 ) -> Response {
-    let result = wizard::Config::load(&files(&app_state))
-        .and_then(|config| wizard::open(&config, request.name.as_deref(), request.target.as_deref()));
+    let result = wizard::Config::load(&files(&app_state)).and_then(|config| {
+        let (layout, scripts) = wizard::open(&config, request.name.as_deref(), request.target.as_deref())?;
+        let unlinked = request.name.as_ref().zip(request.target.as_ref()).is_some_and(|(n, t)| wizard::is_unlinked(&config, n, t));
+        Ok(WizardOpenDto { layout, scripts, unlinked })
+    });
     match result {
-        Ok((layout, scripts)) => axum::Json(WizardOpenDto { layout, scripts }).into_response(),
+        Ok(result) => axum::Json(result).into_response(),
         Err(err) => bad(&err),
     }
 }

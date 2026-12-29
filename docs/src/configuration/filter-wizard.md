@@ -67,7 +67,9 @@ switch between them.
 - Tick a group to add it. New channels in that group come along by themselves.
 - **All groups, also new ones** also takes groups that the provider adds later.
 - **Only chosen** hides the rest.
-- **Chosen by** shows whether a group is in because you ticked it or because of a rule.
+- **Chosen by** shows whether a group is in because you ticked it or because of a rule, and which rule.
+- The groups that are chosen stand on top, under **In the filter**; the rest is under **Other groups**. A new rule shows its groups there at
+  once. A group that you tick yourself stays where it is until you search, change a rule or open the step again.
 
 The right column, **Custom rules**, adds groups by their name, for example every group that starts with `XX|`. The text below the field shows
 which groups match before you add the rule. New groups that match come along by themselves.
@@ -91,6 +93,7 @@ choose the type above the columns.
 **The left column decides what is in the list:**
 
 - Tick a whole group, or open it and tick single items.
+- To keep only a few channels of a group: untick the group, open it and tick those channels. The group stays in sight while you work.
 - "come along" means that new items in the group are added by themselves.
 - **Rule…** keeps only items with a certain name, for example names that contain `HD`.
 - **Also show other groups** lists the groups that you did not choose.
@@ -103,6 +106,7 @@ choose the type above the columns.
 - **Also add here** puts a channel in a second group and leaves it in the first.
 - **Drag a group** by its title to move the whole group.
 - The arrows move one place at a time.
+- **✕** behind a channel takes it out of the filter. It is the same as unticking it on the left, where you can tick it again.
 - **+ Group** makes a group of your own, and **Rename** changes the name in the output.
 - **Sort…** (one group) and **Sort all…** set an automatic order: names that contain certain words first, then A to Z, Z to A, or as the
   provider.

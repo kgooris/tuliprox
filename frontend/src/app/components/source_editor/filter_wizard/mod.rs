@@ -26,7 +26,10 @@ use std::{fmt::Display, rc::Rc};
 use web_sys::{HtmlInputElement, HtmlSelectElement, HtmlTextAreaElement};
 use yew::{html::Scope, prelude::*};
 
+/// While somebody types or ticks one thing after the other.
 const DELAY_MS: u32 = 250;
+/// A change that is on the screen already is only checked.
+const CHECK_DELAY_MS: u32 = 800;
 
 /// Marks a text that is translated when it is shown.
 pub(super) const fn k(key: &str) -> &str { key }
@@ -46,6 +49,7 @@ pub enum Msg {
     Save,
     Saved(Result<WizardSaveResultDto, String>),
     Leave,
+    DragEnd,
 }
 
 #[derive(Properties, Clone, PartialEq)]
@@ -64,6 +68,8 @@ struct Inner {
     asked: Option<WizardPreviewRequestDto>,
     ask_no: u32,
     ask_timer: Option<Timeout>,
+    /// an answer that came while something was dragged; the places on the screen stay as they are
+    held: Option<WizardPreviewDto>,
     checked: Option<WizardDraftDto>,
     check_no: u32,
     check_timer: Option<Timeout>,
@@ -164,10 +170,11 @@ impl Ui<'_> {
     pub fn target_select(&self) -> Html {
         let w = self.w;
         let users = w.users();
-        let names: Vec<String> = if w.old.is_some() { users } else { w.overview.targets.iter().map(|t| t.name.clone()).collect() };
+        let free = users.is_empty();
+        let names: Vec<String> = if !free { users } else { w.overview.targets.iter().map(|t| t.name.clone()).collect() };
         html! {
             <select aria-label={self.t("WIZARD.TARGET")} onchange={self.picked(|w, v| w.show_target((!v.is_empty()).then_some(v)))}>
-                if w.old.is_none() { <option value="" selected={w.target.is_none()}>{ self.t("WIZARD.NO_TARGET_YET") }</option> }
+                if free { <option value="" selected={w.target.is_none()}>{ self.t("WIZARD.NO_TARGET_YET") }</option> }
                 { for names.into_iter().map(|n| html! { <option value={n.clone()} selected={w.target.as_ref() == Some(&n)}>{ n.clone() }</option> }) }
             </select>
         }
@@ -214,12 +221,23 @@ impl Inner {
         }
         if self.w.unreadable.is_none() {
             let request = self.w.preview_request();
-            if self.asked.as_ref() != Some(&request) {
+            let same = |asked: &WizardPreviewRequestDto| {
+                WizardPreviewRequestDto { open_own: request.open_own.clone(), open_provider: request.open_provider.clone(), ..asked.clone() } == request
+            };
+            let only_opened = self.asked.as_ref().is_some_and(same);
+            let known = only_opened && self.asked.as_ref().is_some_and(|asked| self.w.has_items_for(&request, asked));
+            let shown = std::mem::take(&mut self.w.shown_already);
+            if !known {
+                let typed = self.asked.as_ref().is_some_and(|a| {
+                    a.draft != request.draft || a.search_own != request.search_own || a.search_provider != request.search_provider
+                });
+                let delay = if shown { CHECK_DELAY_MS } else if typed { DELAY_MS } else { 0 };
                 self.asked = Some(request);
+                self.held = None;
                 self.ask_no += 1;
                 self.w.waiting = true;
                 let link = ctx.link().clone();
-                self.ask_timer = Some(Timeout::new(DELAY_MS, move || link.send_message(Msg::Ask)));
+                self.ask_timer = Some(Timeout::new(delay, move || link.send_message(Msg::Ask)));
             }
         }
         if self.w.modal == Some(Modal::Save) {
@@ -248,6 +266,7 @@ impl Component for Inner {
             asked: None,
             ask_no: 0,
             ask_timer: None,
+            held: None,
             checked: None,
             check_no: 0,
             check_timer: None,
@@ -264,7 +283,15 @@ impl Component for Inner {
                 self.w.notice = None;
                 edit(&mut self.w);
                 if self.w.target != target {
+                    self.held = None;
                     self.open(ctx);
+                }
+            }
+            Msg::DragEnd => {
+                self.w.dragged.take();
+                match self.held.take() {
+                    Some(preview) => self.w.previewed(preview),
+                    None => return false,
                 }
             }
             Msg::Opened(no, result) if no == self.opening => match result {
@@ -275,7 +302,7 @@ impl Component for Inner {
                 Err(err) => self.w.problem = Some(err),
             },
             Msg::Groups(no, result) if no == self.opening => match result {
-                Ok(groups) => self.w.groups = Some(Rc::new(groups)),
+                Ok(groups) => self.w.set_groups(groups),
                 Err(err) => self.w.problem = Some(err),
             },
             Msg::Ask => {
@@ -290,6 +317,10 @@ impl Component for Inner {
             Msg::Preview(no, result) if no == self.ask_no => {
                 self.w.waiting = false;
                 match result {
+                    Ok(preview) if self.w.dragged.borrow().is_some() => {
+                        self.held = Some(preview);
+                        return false;
+                    }
                     Ok(preview) => self.w.previewed(preview),
                     Err(err) => self.w.problem = Some(err),
                 }
@@ -464,6 +495,7 @@ fn messages(u: &Ui) -> Html {
                 <span class="dim">{ u.t("WIZARD.CHANGE_IT_IN_ITS_OWN_SCREEN_HERE_YOU_SEE") }</span>
             </div>
         }
+        if w.unlinked { <div class="note">{ u.t("WIZARD.THIS_TARGET_DOES_NOT_HAVE_THE_GROUPS_YET") }</div> }
         if target.is_some_and(|t| t.changed_names) {
             <div class="note">{ u.t("WIZARD.THIS_TARGET_CHANGES_NAMES_BEFORE_THE_FILTER") }</div>
         }
@@ -495,7 +527,7 @@ fn tab_cards(u: &Ui) -> Html {
         e.prevent_default();
         Some(Msg::Do(Box::new(move |w: &mut Wizard| {
             if let Some(to) = w.tab.checked_add_signed(by).filter(|to| *to <= last) {
-                w.tab = to;
+                w.go_to(to);
                 focus(&format!("tp-wiz-tab{to}"));
             }
         })))
@@ -508,7 +540,7 @@ fn tab_cards(u: &Ui) -> Html {
         html! {
             <button type="button" role="tab" id={format!("tp-wiz-tab{i}")} aria-controls="tp-wiz-panel"
                 class={classes!(done.then_some("done"))} aria-selected={current.to_string()}
-                tabindex={if current { "0" } else { "-1" }} disabled={locked} onclick={u.act(move |w| w.tab = i)}>
+                tabindex={if current { "0" } else { "-1" }} disabled={locked} onclick={u.act(move |w| w.go_to(i))}>
                 <span class="no" aria-hidden="true">{ if done { "✓".to_string() } else { (i + 1).to_string() } }</span>
                 <span class="tt">{ title }</span>
                 <small>{ hint }</small>
@@ -553,18 +585,7 @@ fn tab_hint(u: &Ui, tab: usize) -> String {
             if w.groups.is_none() {
                 return "…".to_string();
             }
-            let mut names = std::collections::HashSet::new();
-            for (key, list) in &w.tree.cells {
-                if list.is_empty() {
-                    continue;
-                }
-                for (kind, name, _, _) in w.groups_of(key) {
-                    if list.iter().any(|e| e.covers(&name)) {
-                        names.insert((kind, name));
-                    }
-                }
-            }
-            match names.len() {
+            match w.chosen_groups() {
                 1 => u.t("WIZARD.1_GROUP"),
                 n => u.f("WIZARD.N_GROUPS", &[("n", &number(u32::try_from(n).unwrap_or(u32::MAX)))]),
             }
@@ -591,11 +612,11 @@ fn steps(u: &Ui) -> Html {
     let can_next = !w.tree.cells.is_empty() && (w.tab < 2 || !w.nothing());
     html! {
         <div class="bar foot">
-            <button type="button" disabled={w.tab == 0} onclick={u.act(|w| w.tab = w.tab.saturating_sub(1))}>{ u.t("WIZARD.BACK") }</button>
+            <button type="button" disabled={w.tab == 0} onclick={u.act(|w| w.go_to(w.tab.saturating_sub(1)))}>{ u.t("WIZARD.BACK") }</button>
             <span class="grow dim">{ hint }</span>
             if w.tab < 3 {
                 <button type="button" class="primary" disabled={!can_next}
-                    onclick={u.act(|w| { w.tab += 1; w.step = w.step.max(w.tab); })}>{ u.t("WIZARD.NEXT") }</button>
+                    onclick={u.act(|w| { w.go_to(w.tab + 1); w.step = w.step.max(w.tab); })}>{ u.t("WIZARD.NEXT") }</button>
             } else {
                 { save_button(u) }
             }

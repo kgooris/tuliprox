@@ -5,10 +5,11 @@ use shared::foundation::filter_tree::{self, CellKey, Entry, FilterTree, PatternO
 use shared::foundation::prepare_templates;
 use shared::model::{
     PatternTemplate, TemplateValue, WizardAutoOrder, WizardConvertDto, WizardDirection, WizardDraftDto, WizardGroupDto, WizardItemDto, WizardKind, WizardLayout,
-    WizardOpenDto, WizardOverviewDto, WizardPreviewDto, WizardPreviewRequestDto, WizardSaveResultDto, WizardScriptDto, WizardTargetDto,
+    WizardOpenDto, WizardOverviewDto, WizardPreviewDto, WizardPreviewGroupDto, WizardPreviewRequestDto, WizardSaveResultDto, WizardScriptDto, WizardTargetDto,
 };
 use std::{
-    collections::{BTreeMap, BTreeSet, HashSet},
+    cell::RefCell,
+    collections::{BTreeMap, BTreeSet, HashMap, HashSet},
     rc::Rc,
 };
 
@@ -111,6 +112,10 @@ pub struct Wizard {
     pub shown_groups: usize,
     pub rule_op: PatternOp,
     pub rule_value: String,
+    /// where the rows that were just ticked by hand stand (true: in the part "In the filter"), so that nothing moves below the mouse
+    held: HashMap<(WizardKind, String), bool>,
+    /// goes up when the list of groups has to start at the top again
+    pub list_top: usize,
     // tab 4
     pub kind: WizardKind,
     pub search_provider: String,
@@ -120,10 +125,22 @@ pub struct Wizard {
     pub open_own: HashSet<(WizardKind, String)>,
     pub opened_first: HashSet<WizardKind>,
     pub empty_groups: Vec<(WizardKind, String)>,
+    /// provider groups that were switched off here; they stay in sight to pick single items from
+    pub switched_off: HashSet<(WizardKind, String)>,
     /// input, id, group without own changes
     pub selected: BTreeSet<(String, u32, String)>,
     pub destination: String,
-    pub dragged: Option<Dragged>,
+    /// shared with the rows, so that a drag works at once and nothing is drawn again for it
+    pub dragged: Rc<RefCell<Option<Dragged>>>,
+    /// the last change is on the screen already; the server only has to confirm it
+    pub shown_already: bool,
+    keep_layout: bool,
+    /// the target does not have the groups and order of this filter yet
+    pub unlinked: bool,
+    /// the type of tab 4 was chosen, by hand or by what the filter has
+    pub kind_set: bool,
+    /// how many groups are chosen, for this text
+    chosen_groups: RefCell<Option<(String, usize)>>,
     pub raw_open: bool,
     pub raw: Option<String>,
 }
@@ -194,6 +211,8 @@ impl Wizard {
             shown_groups: PAGE,
             rule_op: PatternOp::Starts,
             rule_value: String::new(),
+            held: HashMap::new(),
+            list_top: 0,
             kind: WizardKind::Live,
             search_provider: String::new(),
             search_own: String::new(),
@@ -202,9 +221,15 @@ impl Wizard {
             open_own: HashSet::new(),
             opened_first: HashSet::new(),
             empty_groups: vec![],
+            switched_off: HashSet::new(),
             selected: BTreeSet::new(),
             destination: String::new(),
-            dragged: None,
+            dragged: Rc::default(),
+            shown_already: false,
+            keep_layout: false,
+            unlinked: false,
+            kind_set: false,
+            chosen_groups: RefCell::default(),
             raw_open: false,
             raw: None,
             overview,
@@ -229,6 +254,11 @@ impl Wizard {
         let Some(old) = &self.old else { return vec![] };
         let mark = format!("!{old}!");
         self.overview.targets.iter().filter(|t| t.filter.contains(&mark)).map(|t| t.name.clone()).collect()
+    }
+
+    /// The chosen target does not use this filter yet; a save adds it.
+    pub fn joins_target(&self) -> bool {
+        !self.request.inline && self.target.as_ref().is_some_and(|t| self.old.is_none() || !self.users().contains(t))
     }
 
     /// The inputs this filter can use, with what they have.
@@ -265,6 +295,7 @@ impl Wizard {
         }
         self.text = text;
         self.cell = None;
+        self.settle_groups();
     }
 
     /// After every change in the tabs.
@@ -275,14 +306,67 @@ impl Wizard {
     }
 
     pub fn opened(&mut self, open: WizardOpenDto) {
-        self.layout = open.layout;
+        if std::mem::take(&mut self.keep_layout) {
+            // made before a target was chosen; the target only adds its own sort rules
+            self.layout.rules = open.layout.rules;
+            for auto in open.layout.auto {
+                if !self.layout.auto.iter().any(|a| a.kind == auto.kind && a.group == auto.group) {
+                    self.layout.auto.push(auto);
+                }
+            }
+            for also in open.layout.also {
+                if !self.layout.also.contains(&also) {
+                    self.layout.also.push(also);
+                }
+            }
+        } else {
+            self.layout = open.layout;
+        }
         self.scripts = open.scripts;
+        self.unlinked = open.unlinked;
         self.loaded = true;
+    }
+
+    /// Groups which are chosen in tab 3. Counting them takes long with many inputs, so the number is kept.
+    pub fn chosen_groups(&self) -> usize {
+        if let Some((_, n)) = self.chosen_groups.borrow().as_ref().filter(|(text, _)| *text == self.text) {
+            return *n;
+        }
+        let mut names: HashSet<(WizardKind, &str)> = HashSet::new();
+        for group in self.groups.iter().flat_map(|g| g.iter()) {
+            let covers = |(key, list): (&CellKey, &Vec<Entry>)| {
+                key.has_kind(group.kind) && key.input.as_ref().is_none_or(|i| *i == group.input) && list.iter().any(|e| e.covers(&group.name))
+            };
+            if !names.contains(&(group.kind, group.name.as_str())) && self.tree.cells.iter().any(covers) {
+                names.insert((group.kind, &group.name));
+            }
+        }
+        let n = names.len();
+        *self.chosen_groups.borrow_mut() = Some((self.text.clone(), n));
+        n
+    }
+
+    pub fn set_groups(&mut self, groups: Vec<WizardGroupDto>) {
+        self.groups = Some(Rc::new(groups));
+        self.chosen_groups.take();
+        self.find_empty_groups();
+    }
+
+    /// Whether every open group that `asked` did not ask for is here already, so that opening or
+    /// closing needs no answer of the server.
+    pub fn has_items_for(&self, now: &WizardPreviewRequestDto, asked: &WizardPreviewRequestDto) -> bool {
+        let Some(preview) = &self.preview else { return false };
+        let has = |groups: &[WizardPreviewGroupDto], now: &[String], asked: &[String]| {
+            now.iter().filter(|n| !asked.contains(n)).all(|n| groups.iter().find(|g| g.name == **n).is_some_and(|g| g.items.is_some()))
+        };
+        has(&preview.provider, &now.open_provider, &asked.open_provider) && has(&preview.own, &now.open_own, &asked.open_own)
     }
 
     /// Another target to show: its groups, order and scripts are read again.
     pub fn show_target(&mut self, target: Option<String>) {
+        self.keep_layout = self.target.is_none() && target.is_some() && !self.layout.is_empty();
         self.target = target;
+        self.changed |= self.old.is_some() && self.joins_target();
         self.loaded = false;
         self.groups = None;
         self.preview = None;
@@ -350,7 +434,7 @@ impl Wizard {
     pub fn nothing(&self) -> bool { self.text.trim().is_empty() }
 
     pub fn can_save(&self) -> bool {
-        self.loaded && !self.nothing() && self.unreadable.is_none() && !self.saving && (self.changed || self.request.inline)
+        self.loaded && !self.nothing() && self.unreadable.is_none() && !self.saving && (self.changed || self.request.inline || self.unlinked)
     }
 
     // ---------- tab 1 and 2 ----------
@@ -448,6 +532,37 @@ impl Wizard {
         }
     }
 
+    /// Ticks or unticks a group in tab 3. Its row stays where it is until `settle_groups`.
+    pub fn tick_group(&mut self, kind: WizardKind, name: &str, on: bool) {
+        let Some(key) = self.current_cell() else { return };
+        let chosen = self.tree.cells.get(&key).is_some_and(|list| list.iter().any(|e| e.covers(name)));
+        self.held.entry((kind, name.to_string())).or_insert(chosen);
+        self.edit_cell(|list| filter_tree::set_group(list, name, on));
+    }
+
+    /// Whether the row of a group stands in the part "In the filter".
+    pub fn stands_on_top(&self, kind: WizardKind, name: &str, chosen: bool) -> bool {
+        self.held.get(&(kind, name.to_string())).copied().unwrap_or(chosen)
+    }
+
+    /// Puts all chosen groups on top again.
+    pub fn settle_groups(&mut self) {
+        self.held.clear();
+        self.shown_groups = PAGE;
+    }
+
+    /// Brings the groups of a new or changed rule in sight.
+    fn show_chosen(&mut self) {
+        self.search_groups.clear();
+        self.settle_groups();
+        self.list_top += 1;
+    }
+
+    pub fn go_to(&mut self, tab: usize) {
+        self.tab = tab;
+        self.settle_groups();
+    }
+
     pub fn add_rule(&mut self, as_exception: bool) -> Result<(), &'static str> {
         if self.rule_value.is_empty() {
             return Err(k("WIZARD.TYPE_A_TEXT_FIRST"));
@@ -480,6 +595,11 @@ impl Wizard {
         if !as_exception || result.is_ok() {
             self.rule_value.clear();
         }
+        if as_exception {
+            self.settle_groups();
+        } else {
+            self.show_chosen();
+        }
         result
     }
 
@@ -498,21 +618,28 @@ impl Wizard {
                 }
             }
         });
+        self.settle_groups();
     }
 
     pub fn apply_pattern(&mut self, form: &PatternForm) {
         let pattern = form.op.pattern(&form.value);
         let rule = filter_tree::TextRule { field: form.field.clone(), pattern: pattern.clone(), not: form.not };
         match form.at.clone() {
-            PatternAt::Rule(at) => self.edit_cell(|list| filter_tree::set_pattern(list, at, &pattern)),
-            PatternAt::Except(at, i) => self.edit_cell(|list| {
-                if let Some(entry) = list.get_mut(at) {
-                    entry.except.remove(i);
-                    if !entry.except.contains(&pattern) {
-                        entry.except.insert(i, pattern);
+            PatternAt::Rule(at) => {
+                self.edit_cell(|list| filter_tree::set_pattern(list, at, &pattern));
+                self.show_chosen();
+            }
+            PatternAt::Except(at, i) => {
+                self.edit_cell(|list| {
+                    if let Some(entry) = list.get_mut(at) {
+                        entry.except.remove(i);
+                        if !entry.except.contains(&pattern) {
+                            entry.except.insert(i, pattern);
+                        }
                     }
-                }
-            }),
+                });
+                self.settle_groups();
+            }
             PatternAt::Text(at, i) => self.edit_cell(|list| {
                 if let Some(old) = list.get_mut(at).and_then(|e| e.text.get_mut(i)) {
                     *old = rule;
@@ -547,12 +674,25 @@ impl Wizard {
         }
     }
 
-    pub fn toggle_item(&mut self, input: &str, group: &str, id: u32, name: &str, on: bool) {
+    /// `group` is the group as the filter sees it.
+    pub fn toggle_item(&mut self, item: &WizardItemDto, group: &str, on: bool) {
+        let Some(id) = item.id else { return };
+        let input = item.input.as_str();
         self.split_for_items();
         if self.inputs().len() > 1 && self.tree.all_inputs() {
             self.tree.split_inputs(&self.inputs());
         }
-        self.tree.set_item(input, self.kind, group, id, name, on);
+        self.tree.set_item(input, self.kind, group, id, &item.name, on);
+        // several inputs can have the same item, and it is shown once
+        for other in &item.also_in {
+            if on {
+                let kind = self.kind;
+                let lists = self.tree.cells.iter_mut().filter(|(key, _)| key.has_kind(kind) && key.input.as_ref() == Some(other));
+                lists.flat_map(|(_, list)| list).filter(|e| e.covers(group)).for_each(|e| e.drop.retain(|i| *i != id));
+            } else {
+                self.tree.set_item(other, self.kind, group, id, &item.name, false);
+            }
+        }
         // shown at once; the server follows
         if let Some(group) = self.preview.as_mut().and_then(|p| p.provider.iter_mut().find(|g| g.name == group)) {
             for item in group.items.iter_mut().flatten().filter(|i| i.id == Some(id) && i.input == input && i.chosen != on) {
@@ -560,7 +700,37 @@ impl Wizard {
                 group.count = if on { group.count + 1 } else { group.count.saturating_sub(1) };
             }
         }
+        if !on {
+            self.switched_off.insert((self.kind, group.to_string()));
+            self.forget_shown(input, id);
+        }
         self.touch();
+    }
+
+    /// Takes an item out of the own list on the screen; the server follows.
+    fn forget_shown(&mut self, input: &str, id: u32) {
+        self.selected.retain(|(i, n, _)| i != input || *n != id);
+        let Some(preview) = self.preview.as_mut() else { return };
+        let mut found = false;
+        for group in &mut preview.own {
+            let Some(items) = group.items.as_mut() else { continue };
+            let old = items.len();
+            items.retain(|i| i.id != Some(id) || i.input != input);
+            let gone = u32::try_from(old - items.len()).unwrap_or(0);
+            found |= gone > 0;
+            group.total = group.total.saturating_sub(gone);
+            group.count = group.count.saturating_sub(gone);
+        }
+        if found {
+            preview.own.retain(|g| g.total > 0);
+            let count = match self.kind {
+                WizardKind::Live => &mut preview.live,
+                WizardKind::Vod => &mut preview.vod,
+                WizardKind::Series => &mut preview.series,
+            };
+            *count = count.saturating_sub(1);
+            self.shown_already = true;
+        }
     }
 
     pub fn toggle_group(&mut self, group: &str, on: bool) {
@@ -596,6 +766,18 @@ impl Wizard {
             shown.count = if on { shown.total } else { 0 };
             shown.items.iter_mut().flatten().for_each(|i| i.chosen = on);
         }
+        if !on {
+            self.switched_off.insert((kind, group.to_string()));
+            let of_group = |i: &WizardItemDto| *(if i.group.is_empty() { &i.from } else { &i.group }) == *group;
+            for own in self.preview.iter_mut().flat_map(|p| &mut p.own) {
+                let Some(items) = own.items.as_mut() else { continue };
+                let old = items.len();
+                items.retain(|i| !of_group(i));
+                own.total = own.total.saturating_sub(u32::try_from(old - items.len()).unwrap_or(0));
+            }
+            self.preview.iter_mut().for_each(|p| p.own.retain(|g| g.total > 0));
+            self.selected.clear();
+        }
         self.touch();
     }
 
@@ -604,27 +786,58 @@ impl Wizard {
     /// The input is only written when the target reads several.
     pub fn input_of<'a>(&self, input: &'a str) -> Option<&'a str> { (self.inputs().len() > 1).then_some(input) }
 
-    /// Own list as shown: what the server gave, and new groups that are still empty.
+    /// Own list as shown: what the server gave, and own groups that are still empty at their place.
     pub fn own_names(&self) -> Vec<String> {
-        let mut names: Vec<String> = self
-            .empty_groups
-            .iter()
-            .filter(|(k, n)| *k == self.kind && !self.preview.iter().any(|p| p.own.iter().any(|g| g.name == *n)))
-            .map(|(_, n)| n.clone())
-            .collect();
-        names.extend(self.preview.iter().flat_map(|p| p.own.iter().map(|g| g.name.clone())));
+        let mut names: Vec<String> = self.preview.iter().flat_map(|p| p.own.iter().map(|g| g.name.clone())).collect();
+        let order = &self.layout.order(self.kind).groups;
+        for (_, name) in self.empty_groups.iter().filter(|(k, _)| *k == self.kind) {
+            if names.contains(name) {
+                continue;
+            }
+            // before the first group that comes later in the order
+            let later = order.iter().position(|n| n == name).map_or(&order[..], |at| &order[at + 1..]);
+            let place = names.iter().position(|n| later.contains(n) || !order.contains(n)).unwrap_or(names.len());
+            names.insert(place, name.clone());
+        }
         names
+    }
+
+    /// The server only gives groups with items. A group of the saved order that the provider does not
+    /// have is an own group without items.
+    fn find_empty_groups(&mut self) {
+        let (Some(groups), Some(preview), kind) = (&self.groups, &self.preview, self.kind) else { return };
+        if self.tab != 3 || self.waiting {
+            return;
+        }
+        for name in &self.layout.order(kind).groups {
+            let known = preview.own.iter().any(|g| g.name == *name)
+                || groups.iter().any(|g| g.kind == kind && g.name == *name)
+                || self.empty_groups.iter().any(|(k, n)| *k == kind && n == name);
+            if !known {
+                self.empty_groups.push((kind, name.clone()));
+            }
+        }
+    }
+
+    pub fn remove_empty_group(&mut self, name: &str) {
+        let kind = self.kind;
+        self.empty_groups.retain(|(k, n)| *k != kind || n != name);
+        self.layout.order_mut(kind).groups.retain(|n| n != name);
+        self.changed = true;
     }
 
     pub fn move_group(&mut self, from: usize, to: usize) {
         let names = self.own_names();
         layout_edit::move_group(&mut self.layout, self.kind, &names, from, to);
         // shown at once; the server follows
-        let empty = names.len() - self.preview.as_ref().map_or(0, |p| p.own.len());
-        if let Some(own) = self.preview.as_mut().map(|p| &mut p.own) {
-            if from >= empty && to >= empty && from < names.len() && to < names.len() {
-                let group = own.remove(from - empty);
-                own.insert(to - empty, group);
+        if from < names.len() && to < names.len() {
+            let mut names = names;
+            let name = names.remove(from);
+            names.insert(to, name);
+            let place: BTreeMap<&String, usize> = names.iter().enumerate().map(|(i, n)| (n, i)).collect();
+            if let Some(preview) = self.preview.as_mut() {
+                preview.own.sort_by_key(|g| place.get(&g.name).copied());
+                self.shown_already = true;
             }
         }
         self.changed = true;
@@ -646,6 +859,7 @@ impl Wizard {
         layout_edit::move_item(&mut self.layout, self.kind, &ids, from, to);
         let item = items.remove(from);
         items.insert(to, item);
+        self.shown_already = true;
         self.changed = true;
     }
 
@@ -669,7 +883,7 @@ impl Wizard {
             *name = new.to_string();
         }
         let group = self.preview.iter().flat_map(|p| &p.own).find(|g| g.name == old).cloned();
-        let group = group.unwrap_or_else(|| shared::model::WizardPreviewGroupDto { name: old.to_string(), ..Default::default() });
+        let group = group.unwrap_or_else(|| WizardPreviewGroupDto { name: old.to_string(), ..Default::default() });
         layout_edit::rename(&mut self.layout, kind, &group, new);
         if self.open_own.remove(&(kind, old.to_string())) {
             self.open_own.insert((kind, new.to_string()));
@@ -733,6 +947,12 @@ impl Wizard {
             layout_edit::put(&mut self.layout, kind, input.as_deref(), id, &natural, to);
         }
         // shown at once; the server follows
+        let names = self.own_names();
+        if let Some(preview) = self.preview.as_mut().filter(|p| !p.own.iter().any(|g| g.name == to)) {
+            // the first item of an empty group
+            let place = names.iter().take_while(|n| *n != to).count().min(preview.own.len());
+            preview.own.insert(place, WizardPreviewGroupDto { name: to.to_string(), items: Some(vec![]), ..Default::default() });
+        }
         for group in self.preview.iter_mut().flat_map(|p| &mut p.own) {
             let gone = |i: &WizardItemDto| moving.iter().any(|(name, m)| *name == group.name && m == i);
             if let Some(items) = group.items.as_mut() {
@@ -748,6 +968,7 @@ impl Wizard {
             }
         }
         self.selected.clear();
+        self.shown_already = true;
         self.open_own.insert((kind, to.to_string()));
         self.changed = true;
     }
@@ -814,7 +1035,10 @@ impl Wizard {
         }
     }
 
-    pub fn shown_kinds(&self) -> Vec<WizardKind> { WizardKind::ALL.into_iter().filter(|k| self.has_kind(*k) || self.has_by_reference(*k)).collect() }
+    pub fn shown_kinds(&self) -> Vec<WizardKind> {
+        let off = |kind: WizardKind| self.switched_off.iter().any(|(k, _)| *k == kind);
+        WizardKind::ALL.into_iter().filter(|k| self.has_kind(*k) || self.has_by_reference(*k) || off(*k)).collect()
+    }
 
     /// Items that come in through another filter.
     fn has_by_reference(&self, kind: WizardKind) -> bool {
@@ -839,17 +1063,28 @@ impl Wizard {
                 }
             }
             self.preview = Some(preview);
+            self.find_empty_groups();
         } else {
             // only counts: the groups stay as they were
             let old = self.preview.take().unwrap_or_default();
             self.preview = Some(WizardPreviewDto { provider: old.provider, own: old.own, gone: old.gone, ..preview });
         }
         let kinds = self.shown_kinds();
-        if !kinds.contains(&self.kind) {
-            if let Some(kind) = kinds.first() {
-                self.kind = *kind;
+        let has = |kind: WizardKind| {
+            self.preview.as_ref().is_some_and(|p| match kind {
+                WizardKind::Live => p.live,
+                WizardKind::Vod => p.vod,
+                WizardKind::Series => p.series,
+            } > 0)
+        };
+        let filled = kinds.iter().copied().find(|k| has(*k));
+        if !kinds.contains(&self.kind) || (!self.kind_set && !has(self.kind)) {
+            // starts with a type that has something
+            if let Some(kind) = filled.or_else(|| kinds.first().copied()) {
+                self.kind = kind;
             }
         }
+        self.kind_set |= filled.is_some();
     }
 
     pub fn name_problem(&self) -> Option<&'static str> {
@@ -868,5 +1103,138 @@ impl Wizard {
             return Some(k("WIZARD.NAMES_THAT_END_IN_GROUPS_OR_ORDER_ARE_USED"));
         }
         None
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use shared::model::{WizardInputDto, WizardPreviewGroupDto as Group};
+
+    fn item(id: u32, also_in: &[&str]) -> WizardItemDto {
+        WizardItemDto {
+            input: "demo_all".into(),
+            id: Some(id),
+            name: format!("Channel {id}"),
+            logo: "".into(),
+            chosen: true,
+            from: "News".into(),
+            copy: false,
+            group: String::new(),
+            also_in: also_in.iter().map(ToString::to_string).collect(),
+        }
+    }
+
+    fn wizard() -> Wizard {
+        let input = |name: &str| WizardInputDto { name: name.into(), input_type: "xtream".into(), kinds: vec![WizardKind::Live] };
+        let overview = WizardOverviewDto { inputs: vec![input("demo_all"), input("demo_live")], ..Default::default() };
+        let text = Some(r#"(Type = live AND Group ~ "^News$")"#.to_string());
+        let mut w = Wizard::new(Rc::new(overview), FilterRequest { text, ..Default::default() });
+        let group = |items: Vec<WizardItemDto>| Group { name: "News".into(), count: 2, total: 2, items: Some(items), ..Default::default() };
+        let items = vec![item(1, &["demo_live"]), item(2, &[])];
+        w.tab = 3;
+        w.previewed(WizardPreviewDto { live: 2, own: vec![group(items.clone())], provider: vec![group(items)], ..Default::default() });
+        w
+    }
+
+    #[test]
+    fn an_item_of_two_inputs_goes_and_comes_back_in_both() {
+        let mut w = wizard();
+        w.toggle_item(&item(1, &["demo_live"]), "News", false);
+        let left_out = |w: &Wizard| w.tree.cells.values().flatten().filter(|e| e.drop.contains(&1)).count();
+        assert_eq!(left_out(&w), 2, "{}", w.text);
+        assert!(w.reads_back());
+        let preview = w.preview.as_ref().unwrap();
+        assert_eq!((preview.live, preview.own[0].total, preview.own[0].items.as_ref().unwrap().len()), (1, 1, 1));
+        assert!(!preview.provider[0].items.as_ref().unwrap()[0].chosen);
+        w.toggle_item(&item(1, &["demo_live"]), "News", true);
+        assert_eq!(left_out(&w), 0, "{}", w.text);
+    }
+
+    #[test]
+    fn the_order_stays_when_a_target_is_chosen_later() {
+        let mut w = wizard();
+        w.move_item("News", 0, 1);
+        let order = w.layout.live.items.clone();
+        assert!(!order.is_empty());
+        w.show_target(Some("living_room".into()));
+        w.opened(WizardOpenDto::default());
+        assert_eq!(w.layout.live.items, order);
+        w.show_target(Some("kids_tv".into()));
+        w.opened(WizardOpenDto::default());
+        assert!(w.layout.is_empty());
+    }
+
+    #[test]
+    fn an_empty_group_is_shown_again_at_its_place() {
+        let mut w = wizard();
+        w.layout.live.groups = vec!["News".into(), "Mine".into()];
+        w.set_groups(vec![WizardGroupDto { input: "demo_all".into(), kind: WizardKind::Live, name: "News".into(), count: 2, provider: vec![] }]);
+        assert_eq!(w.own_names(), ["News", "Mine"]);
+        w.move_group(1, 0);
+        assert_eq!(w.own_names(), ["Mine", "News"]);
+        w.drop_item("News", 0, "Mine", None);
+        let own = &w.preview.as_ref().unwrap().own;
+        assert_eq!(own.iter().map(|g| (g.name.as_str(), g.total)).collect::<Vec<_>>(), [("Mine", 1), ("News", 1)]);
+        w.remove_empty_group("Other");
+        assert_eq!(w.layout.live.groups, ["Mine", "News"]);
+    }
+
+    #[test]
+    fn a_group_goes_off_and_one_item_of_it_on() {
+        for text in [r#"(Type = live AND Group ~ "^News$")"#, r#"(Type = live AND Group ~ "^Ne")"#] {
+            let mut w = wizard();
+            w.read_text(text.to_string());
+            w.set_groups(vec![WizardGroupDto { input: "demo_all".into(), kind: WizardKind::Live, name: "News".into(), count: 2, provider: vec![] }]);
+            w.toggle_group("News", false);
+            assert!(w.switched_off.contains(&(WizardKind::Live, "News".into())));
+            assert!(w.preview.as_ref().unwrap().own.is_empty());
+            assert_eq!(w.shown_kinds(), [WizardKind::Live], "the screen stays, to pick from");
+            w.toggle_item(&item(2, &[]), "News", true);
+            assert!(w.reads_back(), "{}", w.text);
+            assert_eq!(w.single_ids(WizardKind::Live), [2], "{}", w.text);
+            assert!(!w.tree.cells.values().flatten().any(|e| e.ids.is_none() && e.covers("News")), "{}", w.text);
+        }
+    }
+
+    #[test]
+    fn a_ticked_group_moves_to_the_top_later() {
+        let mut w = wizard();
+        let on_top = |w: &Wizard, name: &str| {
+            let list = &w.tree.cells[&w.current_cell().unwrap()];
+            w.stands_on_top(WizardKind::Live, name, list.iter().any(|e| e.covers(name)))
+        };
+        w.go_to(2);
+        assert!(on_top(&w, "News") && !on_top(&w, "Sports"));
+        w.tick_group(WizardKind::Live, "Sports", true);
+        w.tick_group(WizardKind::Live, "News", false);
+        assert!(on_top(&w, "News") && !on_top(&w, "Sports"), "both stay where they are");
+        w.tick_group(WizardKind::Live, "Sports", false);
+        w.tick_group(WizardKind::Live, "Sports", true);
+        assert!(!on_top(&w, "Sports"), "also after more clicks");
+        w.go_to(2);
+        assert!(!on_top(&w, "News") && on_top(&w, "Sports"));
+    }
+
+    #[test]
+    fn a_new_rule_shows_its_groups() {
+        let mut w = wizard();
+        w.tick_group(WizardKind::Live, "Sports 1", true);
+        w.tick_group(WizardKind::Live, "Sports 1", false);
+        w.search_groups = "kids".into();
+        w.rule_value = "Spo".into();
+        assert!(w.add_rule(false).is_ok());
+        assert!(w.stands_on_top(WizardKind::Live, "Sports 1", true));
+        assert_eq!((w.search_groups.as_str(), w.list_top), ("", 1));
+    }
+
+    #[test]
+    fn opening_a_group_that_is_here_needs_no_answer() {
+        let mut w = wizard();
+        let asked = w.preview_request();
+        w.open_provider.insert((WizardKind::Live, "News".into()));
+        assert!(w.has_items_for(&w.preview_request(), &asked));
+        w.preview.as_mut().unwrap().provider[0].items = None;
+        assert!(!w.has_items_for(&w.preview_request(), &asked));
     }
 }

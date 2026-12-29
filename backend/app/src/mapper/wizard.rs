@@ -472,6 +472,22 @@ fn read_layout(config: &Config, name: &str, target: Option<&str>) -> Result<Targ
     Ok(result)
 }
 
+/// Whether the target uses the filter without the own groups and order that were saved with it. That is
+/// so when the filter was made first and the target was pointed to it later.
+pub fn is_unlinked(config: &Config, name: &str, target: &str) -> bool {
+    if !config.users(name).iter().any(|user| user == target) {
+        return false;
+    }
+    let (Ok(inputs), Ok(target)) = (config.inputs(Some(target)), config.target(target)) else { return false };
+    let has_groups = config.mapping(name).is_some_and(|m| read_mapping(m, &inputs).is_some());
+    let no_mapping = has_groups && !target.mapping.iter().flatten().any(|id| id == name);
+    let sorts_by = |list: &String| {
+        let mark = format!("!{list}!");
+        target.sort.iter().flat_map(|s| &s.rules).filter_map(|r| r.sequence.as_ref()).any(|s| s.contains(&mark))
+    };
+    no_mapping || own_lists(name).iter().any(|list| config.list(list).is_some() && !sorts_by(list))
+}
+
 /// The own groups, order and scripts of a filter as the wizard shows them.
 pub fn open(config: &Config, name: Option<&str>, target: Option<&str>) -> Result<(WizardLayout, Vec<WizardScriptDto>), String> {
     let found = read_layout(config, name.unwrap_or(NO_NAME), target)?;
@@ -632,8 +648,13 @@ fn plan(files: &MapperFiles, config: &Config, draft: &WizardDraftDto, preview: b
 
     let source_name = draft.old.clone().unwrap_or_else(|| name.clone());
     let before = read_layout(config, &source_name, draft.target.as_deref())?;
+    // an existing filter that this target does not use yet: it is added, like a new one
+    let joins = |target: &String| draft.old.as_ref().is_some_and(|old| !draft.only_target && !config.users(old).contains(target));
+    let joining = draft.target.as_ref().filter(|target| joins(target));
     let same_layout = before.layout == draft.layout && !draft.only_target && draft.drop_scripts.is_empty();
-    let layout_changed = !same_layout && (draft.old.is_some() || !draft.layout.is_empty() || !draft.drop_scripts.is_empty()) || (renamed && !draft.layout.is_empty());
+    let layout_changed = !same_layout && (draft.old.is_some() || !draft.layout.is_empty() || !draft.drop_scripts.is_empty()) || (renamed && !draft.layout.is_empty())
+        || draft.old.as_ref().is_some_and(|old| config.users(old).iter().any(|user| is_unlinked(config, old, user)))
+        || (joining.is_some() && !draft.layout.is_empty());
 
     let mut lists = vec![];
     let mut mappings: Vec<(String, Vec<WizardMapperDto>)> = vec![];
@@ -669,7 +690,7 @@ fn plan(files: &MapperFiles, config: &Config, draft: &WizardDraftDto, preview: b
 
     let affected: Vec<String> = match (&draft.old, &draft.target) {
         (Some(_), Some(target)) if draft.only_target => vec![target.clone()],
-        (Some(old), _) => config.users(old),
+        (Some(old), _) => config.users(old).into_iter().chain(joining.cloned()).collect(),
         (None, Some(target)) => vec![target.clone()],
         (None, None) => vec![],
     };
@@ -679,10 +700,10 @@ fn plan(files: &MapperFiles, config: &Config, draft: &WizardDraftDto, preview: b
         let mut target = current.clone();
         let current_filter = filter_text(current);
         let new_filter = match &draft.old {
-            Some(old) if *old == name => current_filter.to_string(),
-            Some(old) => current_filter.replace(&format!("!{old}!"), &format!("!{name}!")),
+            Some(old) if *old == name && joining != Some(target_name) => current_filter.to_string(),
+            Some(old) if joining != Some(target_name) => current_filter.replace(&format!("!{old}!"), &format!("!{name}!")),
             None if draft.inline => filter_of_names(std::slice::from_ref(&name)),
-            None => match filter_names(current_filter) {
+            _ => match filter_names(current_filter) {
                 Some(mut names) => {
                     names.push(name.clone());
                     filter_of_names(&names)
@@ -1209,6 +1230,10 @@ pub fn previous_target(config: &Config, draft: &WizardDraftDto) -> Result<Option
     let layout = WizardLayout::default();
     let target = draft.target.as_deref();
     if let Some(old) = &draft.old {
+        if target.is_some_and(|t| !draft.only_target && !config.users(old).iter().any(|user| user == t)) {
+            // the target gets the filter with this change
+            return Ok(None);
+        }
         return runnable_target(config, old, target, &layout, &[]).map(Some);
     }
     let Some(target) = target.filter(|_| draft.inline) else { return Ok(None) };
@@ -1572,6 +1597,40 @@ sources:
         save(&files, &draft);
         let config = Config::load(&files).expect("config");
         assert_eq!(filter_text(config.target("inline").unwrap()), "!inline!");
+    }
+
+    #[test]
+    fn a_target_that_comes_later_gets_the_groups_and_order() {
+        let (_dir, files) = setup("later");
+        save(&files, &WizardDraftDto { layout: layout(), ..draft(None, "my_tv", None) });
+        let text = read(&files.sources).replace("filter: \"!news!\"", "filter: \"!my_tv!\"");
+        assert!(text.contains("!my_tv!"), "{text}");
+        std::fs::write(&files.sources, text).unwrap();
+        let config = Config::load(&files).unwrap();
+        let target = config.users("my_tv").remove(0);
+        assert!(is_unlinked(&config, "my_tv", &target));
+        let (layout, _) = open(&config, Some("my_tv"), Some(&target)).unwrap();
+        save(&files, &WizardDraftDto { layout, ..draft(Some("my_tv"), "my_tv", Some(&target)) });
+        let config = Config::load(&files).unwrap();
+        assert!(!is_unlinked(&config, "my_tv", &target));
+        assert!(config.target(&target).unwrap().mapping.iter().flatten().any(|id| id == "my_tv"));
+    }
+
+    #[test]
+    fn a_saved_filter_is_added_to_a_target() {
+        let (_dir, files) = setup("joins");
+        save(&files, &WizardDraftDto { layout: layout(), ..draft(None, "my_tv", None) });
+        let config = Config::load(&files).unwrap();
+        assert!(config.users("my_tv").is_empty());
+        let joined = WizardDraftDto { layout: layout(), ..draft(Some("my_tv"), "my_tv", Some("kids_tv")) };
+        assert!(previous_target(&config, &joined).unwrap().is_none());
+        save(&files, &joined);
+        let config = Config::load(&files).unwrap();
+        let target = config.target("kids_tv").unwrap();
+        assert_eq!(filter_text(target), "(!news!) OR (!my_tv!)");
+        assert_eq!(target.mapping, Some(vec!["logic".to_string(), "my_tv".to_string()]), "its own script stays");
+        assert!(!is_unlinked(&config, "my_tv", "kids_tv"));
+        assert_eq!(config.users("news"), ["living_room", "kids_tv"], "the other targets stay as they were");
     }
 
     #[test]

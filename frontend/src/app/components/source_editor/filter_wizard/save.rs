@@ -352,6 +352,9 @@ fn save(u: &Ui) -> Html {
             } else if users.len() > 1 {
                 <p>{ u.f("WIZARD.THIS_COUNTS_FOR_NAMES", &[("names", &users.join(", "))]) }</p>
             }
+            if w.target.is_none() && !(w.layout.auto.is_empty() && w.layout.also.is_empty() && w.layout.rules.is_empty()) {
+                <p class="bad" role="status">{ u.t("WIZARD.WITHOUT_A_TARGET_SORTING_IS_NOT_SAVED") }</p>
+            }
             if !same { <p class="bad" role="alert">{ u.t("WIZARD.THE_NEW_TEXT_DOES_NOT_READ_BACK_AS_THE_SAME") }</p> }
             { match &w.result {
                 _ if name_problem.is_some() => Html::default(),
