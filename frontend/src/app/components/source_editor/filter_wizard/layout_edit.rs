@@ -51,7 +51,7 @@ pub fn mapped<'a>(layout: &'a WizardLayout, kind: WizardKind, from: &'a str) -> 
     layout.groups.iter().find(|m| m.kind == kind && m.from == from).map_or(from, |m| &m.to)
 }
 
-fn same_item(m: &WizardItemMove, kind: WizardKind, input: Option<&str>, id: u32) -> bool {
+pub fn same_item(m: &WizardItemMove, kind: WizardKind, input: Option<&str>, id: u32) -> bool {
     m.kind == kind && m.id == id && (m.input.is_none() || input.is_none() || m.input.as_deref() == input)
 }
 

@@ -712,6 +712,13 @@
     box-shadow: inset 0 0 0 2px var(--wiz-accent);
   }
 
+  // the whole list: its rows would cover a shadow
+  .scroll[data-drop="in"] {
+    box-shadow: none;
+    outline: 2px solid var(--wiz-accent);
+    outline-offset: -2px;
+  }
+
   .num {
     flex: none;
     min-width: 22px;

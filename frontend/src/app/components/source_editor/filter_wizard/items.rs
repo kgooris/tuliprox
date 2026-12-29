@@ -106,6 +106,13 @@ fn provider(u: &Ui) -> Html {
             </div>
         }
     };
+    // what is dragged here from the own list leaves the filter
+    let takes = |dragged: &Dragged| matches!(dragged, Dragged::Item { .. });
+    let (over, drop) = drop_in_list(u, takes, |w, dragged| {
+        if let Dragged::Item { group, index, .. } = dragged {
+            w.drop_out(&group, index);
+        }
+    });
     html! {
         <section class="card" aria-label={u.t("WIZARD.FROM_THE_PROVIDER")}>
             { super::intro(&u.t(match kind {
@@ -118,7 +125,7 @@ fn provider(u: &Ui) -> Html {
                     value={w.search_provider.clone()} oninput={u.typed(|w, v| w.search_provider = v)} />
                 <label><input type="checkbox" checked={w.other_groups} onchange={u.ticked(|w, on| w.other_groups = on)} />{ u.t("WIZARD.ALSO_SHOW_OTHER_GROUPS") }</label>
             </div>
-            <div class="scroll grid provider">
+            <div class="scroll grid provider" ondragleave={Callback::from(left_list)} ondragover={over} ondrop={drop}>
                 <div class="cols"><span></span><span>{ u.t("WIZARD.GROUP_ITEM") }</span><span>{ u.t("WIZARD.NEW_ITEMS") }</span><span class="count">{ u.t("WIZARD.ITEMS_2") }</span><span></span></div>
                 { for w.preview.iter().flat_map(|p| &p.gone).map(|id| {
                     let id = *id;
@@ -138,8 +145,11 @@ fn provider(u: &Ui) -> Html {
 
 fn provider_item(u: &Ui, group: &str, item: &WizardItemDto) -> Html {
     let (group, of) = (group.to_string(), item.clone());
+    let dragged = Dragged::Provider { group: group.clone(), item: item.clone() };
     html! {
-        <label class="row line" key={format!("{}{:?}{}", item.input, item.id, item.name)}>
+        <label class="row line" key={format!("{}{:?}{}", item.input, item.id, item.name)} draggable={item.id.is_some().to_string()}
+            ondragstart={starts(u, dragged)} ondragend={ends(u)}>
+            <span class="grip" aria-hidden="true">{ if item.id.is_some() { "⠿" } else { "" } }</span>
             <input type="checkbox" checked={item.chosen} disabled={item.id.is_none()}
                 onchange={u.ticked(move |w, on| w.toggle_item(&of, &group, on))} />
             { logo(item) }
@@ -179,13 +189,23 @@ fn row_of(e: &DragEvent) -> Option<(Element, bool)> {
     Some((row, below))
 }
 
+/// The list a drag event is in. (Yew listens at the top of the page, so `current_target` is not the list.)
+fn list_of(e: &DragEvent) -> Option<Element> {
+    let node: Node = e.target()?.dyn_into().ok()?;
+    let at = node.dyn_ref::<Element>().cloned().or_else(|| node.parent_element())?;
+    at.closest(".scroll").ok()?
+}
+
 /// Shows where something lands: a line above or below the row, or a frame around the group.
 fn mark(row: &Element, place: Option<&str>) {
     if place.is_some() && row.get_attribute("data-drop").as_deref() == place {
         return;
     }
-    if let Some(old) = row.closest(".scroll").ok().flatten().and_then(|list| list.query_selector("[data-drop]").ok().flatten()) {
-        let _ = old.remove_attribute("data-drop");
+    // both lists: something can be dragged from one to the other
+    if let Ok(marks) = row.closest(".two").ok().flatten().map_or_else(|| row.query_selector_all("[data-drop]"), |both| both.query_selector_all("[data-drop]")) {
+        for old in (0..marks.length()).filter_map(|i| marks.item(i)?.dyn_into::<Element>().ok()) {
+            let _ = old.remove_attribute("data-drop");
+        }
     }
     if let Some(place) = place {
         let _ = row.set_attribute("data-drop", place);
@@ -253,13 +273,46 @@ fn drop_on(
     (ondragover, ondrop)
 }
 
+/// Makes a whole list a place to drop, for what its rows do not take.
+fn drop_in_list(
+    u: &Ui,
+    takes: impl Fn(&Dragged) -> bool + 'static,
+    edit: impl Fn(&mut Wizard, Dragged) + Clone + 'static,
+) -> (Callback<DragEvent>, Callback<DragEvent>) {
+    let now = u.w.dragged.clone();
+    let list = std::rc::Rc::new(move |e: &DragEvent| {
+        let taken = now.borrow().as_ref().is_some_and(&takes);
+        list_of(e).filter(|_| taken)
+    });
+    let also_list = list.clone();
+    let ondragover = Callback::from(move |e: DragEvent| {
+        if let Some(list) = list(&e) {
+            e.prevent_default();
+            mark(&list, Some("in"));
+        }
+    });
+    let act = u.act::<()>(move |w| {
+        let dragged = w.dragged.take();
+        if let Some(dragged) = dragged {
+            edit(w, dragged);
+        }
+    });
+    let ondrop = Callback::from(move |e: DragEvent| {
+        if let Some(list) = also_list(&e) {
+            e.prevent_default();
+            mark(&list, None);
+            act.emit(());
+        }
+    });
+    (ondragover, ondrop)
+}
+
 /// The mark goes away when the mouse leaves the list.
 fn left_list(e: DragEvent) {
     let to = e.related_target().and_then(|t| t.dyn_into::<Node>().ok());
-    if let Some((row, _)) = row_of(&e) {
-        let inside = row.closest(".scroll").ok().flatten().is_some_and(|list| list.contains(to.as_ref()));
-        if !inside {
-            mark(&row, None);
+    if let Some(list) = list_of(&e) {
+        if !list.contains(to.as_ref()) {
+            mark(&list, None);
         }
     }
 }
@@ -285,6 +338,13 @@ fn own(u: &Ui) -> Html {
     let (to, also) = (destination.clone(), destination.clone());
     let selected = w.selected.len();
     let rules = w.layout.rules.clone();
+    // next to the rows: a new item goes to the group where it belongs
+    let takes = |dragged: &Dragged| matches!(dragged, Dragged::Provider { item, .. } if !item.chosen);
+    let (over, drop) = drop_in_list(u, takes, |w, dragged| {
+        if let Dragged::Provider { group, item } = dragged {
+            w.drop_provider(&group, &item, None, None);
+        }
+    });
     let in_list: u32 = w.preview.iter().flat_map(|p| &p.own).map(|g| g.total).sum();
     html! {
         <section class="card" aria-label={u.t("WIZARD.YOUR_LIST")}>
@@ -311,7 +371,7 @@ fn own(u: &Ui) -> Html {
                 } }</span>
                 <button type="button" class="ghost" onclick={u.act(move |w| w.modal = Some(Modal::Rules(rules.clone())))}>{ u.t("WIZARD.OTHER_SORT_RULES") }</button>
             </div>
-            <div class="scroll grid own" ondragleave={Callback::from(left_list)}>
+            <div class="scroll grid own" ondragleave={Callback::from(left_list)} ondragover={over} ondrop={drop}>
                 <div class="cols"><span></span><span>{ u.t("WIZARD.GROUP_ITEM") }</span><span class="count">{ u.t("WIZARD.ITEMS_2") }</span><span>{ u.t("WIZARD.ORDER") }</span><span></span></div>
                 { for groups.iter().take(MAX_GROUPS).map(|(at, g)| own_group(u, *at, names.len(), g, search.is_empty())) }
                 if more > 0 { <p class="empty">{ u.f("WIZARD.N_MORE_GROUPS_SEARCH_TO_FIND_THEM", &[("n", &more)]) }</p> }
@@ -345,10 +405,12 @@ fn own_group(u: &Ui, at: usize, of: usize, g: &WizardPreviewGroupDto, movable: b
         let takes = move |dragged: &Dragged| match dragged {
             Dragged::Group(_) => movable.then_some(false),
             Dragged::Item { group, copy, .. } => (movable && *group != here && !copy).then_some(true),
+            Dragged::Provider { .. } => movable.then_some(true),
         };
         drop_on(u, takes, move |w, dragged, below| match dragged {
             Dragged::Group(from) => w.move_group(from, landing(from, at + below)),
             Dragged::Item { group, index, .. } => w.drop_item(&group, index, &name, None),
+            Dragged::Provider { group, item } => w.drop_provider(&group, &item, Some(&name), None),
         })
     };
     let items = g.items.as_deref().unwrap_or_default();
@@ -409,12 +471,17 @@ fn own_item(u: &Ui, group: &str, at: usize, of: usize, item: &WizardItemDto, mov
         let name = group.to_string();
         let here = group.to_string();
         let takes = move |dragged: &Dragged| {
-            (movable && matches!(dragged, Dragged::Item { group: from, copy, .. } if *from == here || !copy)).then_some(false)
+            let fits = match dragged {
+                Dragged::Item { group: from, copy, .. } => *from == here || !copy,
+                Dragged::Provider { .. } => true,
+                Dragged::Group(_) => false,
+            };
+            (movable && fits).then_some(false)
         };
-        drop_on(u, takes, move |w, dragged, below| {
-            if let Dragged::Item { group, index, .. } = dragged {
-                w.drop_item(&group, index, &name, Some(at + below));
-            }
+        drop_on(u, takes, move |w, dragged, below| match dragged {
+            Dragged::Item { group, index, .. } => w.drop_item(&group, index, &name, Some(at + below)),
+            Dragged::Provider { group, item } => w.drop_provider(&group, &item, Some(&name), Some(at + below)),
+            Dragged::Group(_) => {}
         })
     };
     let (whole, provider_group) = (item.clone(), if item.group.is_empty() { item.from.clone() } else { item.group.clone() });

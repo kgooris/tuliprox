@@ -71,6 +71,8 @@ pub enum ScriptChoice {
 pub enum Dragged {
     Group(usize),
     Item { group: String, index: usize, copy: bool },
+    /// an item of the left column, with its group there
+    Provider { group: String, item: WizardItemDto },
 }
 
 pub struct Wizard {
@@ -973,6 +975,92 @@ impl Wizard {
         self.changed = true;
     }
 
+    /// Drops an item of the provider (`group` is its group there) on the own list: on a group, before place `at`
+    /// of a group, or without `to` in the group where it belongs. What is in the list already moves.
+    pub fn drop_provider(&mut self, group: &str, item: &WizardItemDto, to: Option<&str>, at: Option<usize>) {
+        let (Some(id), kind) = (item.id, self.kind) else { return };
+        let own = self.preview.as_ref().map(|p| p.own.as_slice()).unwrap_or_default();
+        let same = |i: &WizardItemDto| i.id == Some(id) && !i.copy && (i.input == item.input || item.also_in.contains(&i.input));
+        let now = own.iter().find_map(|g| Some((g.name.clone(), g.items.as_ref()?.iter().position(same)?)));
+        if let Some((from, index)) = now {
+            if let Some(to) = to {
+                // only this one, whatever is selected in the own list
+                self.selected.clear();
+                self.drop_item(&from, index, to, at);
+            }
+            return;
+        }
+        let input = self.input_of(&item.input).map(str::to_string);
+        let to = to.map(str::to_string);
+        let shown: Vec<Option<u32>> =
+            own.iter().filter(|g| Some(&g.name) == to.as_ref()).flat_map(|g| g.items.iter().flatten()).map(|i| i.id).collect();
+        if let Some(at) = at {
+            let Some(ids) = shown.into_iter().collect::<Option<Vec<u32>>>() else {
+                self.notice = Some(k("WIZARD.ITEMS_WITHOUT_A_NUMBER_IN_THEIR_ADDRESS_CAN").to_string());
+                return;
+            };
+            layout_edit::place_items(&mut self.layout, kind, &ids, &[id], at);
+        }
+        if let Some(to) = &to {
+            // a script can give it another group than the one of the provider, so then the place is always written
+            let natural = if self.scripts.is_empty() { group } else { "" };
+            layout_edit::put(&mut self.layout, kind, input.as_deref(), id, natural, to);
+            self.open_own.insert((kind, to.clone()));
+        }
+        if !item.chosen {
+            self.toggle_item(item, group, true);
+        }
+        // shown at once; the server follows
+        let to = to.unwrap_or_else(|| {
+            let moved = self.layout.items.iter().find(|m| layout_edit::same_item(m, kind, input.as_deref(), id));
+            moved.map_or_else(|| layout_edit::mapped(&self.layout, kind, group).to_string(), |m| m.to.clone())
+        });
+        let names = self.own_names();
+        if let Some(preview) = self.preview.as_mut() {
+            if !preview.own.iter().any(|g| g.name == to) {
+                let place = names.iter().take_while(|n| **n != to).count().min(preview.own.len());
+                preview.own.insert(place, WizardPreviewGroupDto { name: to.clone(), items: Some(vec![]), ..Default::default() });
+            }
+            for own in preview.own.iter_mut().filter(|g| g.name == to) {
+                own.total += 1;
+                if let Some(items) = own.items.as_mut() {
+                    let new = WizardItemDto { chosen: true, from: group.to_string(), group: String::new(), ..item.clone() };
+                    items.insert(at.unwrap_or(items.len()).min(items.len()), new);
+                }
+            }
+            if !item.chosen {
+                *match kind {
+                    WizardKind::Live => &mut preview.live,
+                    WizardKind::Vod => &mut preview.vod,
+                    WizardKind::Series => &mut preview.series,
+                } += 1;
+            }
+        }
+        self.shown_already = true;
+        self.changed = true;
+    }
+
+    /// Takes a dragged item of the own list out of the filter, with the others that are selected when it is one of
+    /// them. A copy only leaves its group.
+    pub fn drop_out(&mut self, from: &str, index: usize) {
+        let own = self.preview.as_ref().map(|p| p.own.as_slice()).unwrap_or_default();
+        let Some(item) = own.iter().find(|g| g.name == from).and_then(|g| g.items.as_ref()?.get(index)).cloned() else { return };
+        if item.copy {
+            self.remove_copy(self.kind, &item.input, item.id, from);
+            return;
+        }
+        let selected = |i: &WizardItemDto| i.id.is_some_and(|id| self.selected.contains(&(i.input.clone(), id, i.from.clone())));
+        let out: Vec<WizardItemDto> = if selected(&item) {
+            own.iter().flat_map(|g| g.items.iter().flatten()).filter(|i| !i.copy && selected(i)).cloned().collect()
+        } else {
+            vec![item]
+        };
+        for item in out {
+            let group = if item.group.is_empty() { &item.from } else { &item.group };
+            self.toggle_item(&item, group, false);
+        }
+    }
+
     pub fn remove_copy(&mut self, kind: WizardKind, input: &str, id: Option<u32>, group: &str) {
         if let Some(id) = id {
             layout_edit::not_also(&mut self.layout, kind, Some(input), id, group);
@@ -1163,6 +1251,41 @@ mod tests {
         w.show_target(Some("kids_tv".into()));
         w.opened(WizardOpenDto::default());
         assert!(w.layout.is_empty());
+    }
+
+    #[test]
+    fn an_item_is_dragged_out_and_in_again() {
+        let mut w = wizard();
+        let names = |w: &Wizard| w.preview.as_ref().unwrap().own.iter().map(|g| (g.name.clone(), g.items.iter().flatten().filter_map(|i| i.id).collect::<Vec<_>>())).collect::<Vec<_>>();
+        let left = |w: &Wizard, at: usize| w.preview.as_ref().unwrap().provider[0].items.as_ref().unwrap()[at].clone();
+        w.drop_out("News", 1);
+        assert_eq!(names(&w), [("News".to_string(), vec![1])]);
+        assert!(!left(&w, 1).chosen && w.tree.cells.values().flatten().any(|e| e.drop.contains(&2)), "{}", w.text);
+        // before the first one
+        let item = left(&w, 1);
+        w.drop_provider("News", &item, Some("News"), Some(0));
+        assert_eq!(names(&w), [("News".to_string(), vec![2, 1])]);
+        assert_eq!((w.layout.live.items.clone(), w.layout.items.len(), w.preview.as_ref().unwrap().live), (vec![2], 0, 2));
+        assert!(left(&w, 1).chosen && !w.tree.cells.values().flatten().any(|e| e.drop.contains(&2)), "{}", w.text);
+        // what is in the list already moves
+        w.new_group("Mine");
+        let item = left(&w, 0);
+        w.drop_provider("News", &item, Some("Mine"), None);
+        assert_eq!(names(&w), [("Mine".to_string(), vec![1]), ("News".to_string(), vec![2])]);
+        // out, and in again without a place: back where it was put
+        w.drop_out("Mine", 0);
+        let item = left(&w, 0);
+        w.drop_provider("News", &item, None, None);
+        assert_eq!(names(&w), [("Mine".to_string(), vec![1]), ("News".to_string(), vec![2])]);
+        assert!(w.reads_back());
+    }
+
+    #[test]
+    fn selected_items_are_dragged_out_together() {
+        let mut w = wizard();
+        w.selected = [1, 2].map(|id| ("demo_all".to_string(), id, "News".to_string())).into();
+        w.drop_out("News", 0);
+        assert!(w.preview.as_ref().unwrap().own.is_empty() && w.selected.is_empty());
     }
 
     #[test]

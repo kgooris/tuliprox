@@ -97,6 +97,8 @@ choose the type above the columns.
 - "come along" means that new items in the group are added by themselves.
 - **Rule…** keeps only items with a certain name, for example names that contain `HD`.
 - **Also show other groups** lists the groups that you did not choose.
+- **Drag a channel to your list** to add it at the place, or in the group, where you drop it. Next to the rows, it goes to the group where it
+  belongs. A channel that is in your list already moves.
 
 **The right column, "Your list", is what the target publishes, in that order:**
 
@@ -107,6 +109,7 @@ choose the type above the columns.
 - **Drag a group** by its title to move the whole group.
 - The arrows move one place at a time.
 - **✕** behind a channel takes it out of the filter. It is the same as unticking it on the left, where you can tick it again.
+  Dragging it to the left column does that too, for all selected channels at once.
 - **+ Group** makes a group of your own, and **Rename** changes the name in the output.
 - **Sort…** (one group) and **Sort all…** set an automatic order: names that contain certain words first, then A to Z, Z to A, or as the
   provider.
