@@ -70,6 +70,7 @@ switch between them.
 - **Chosen by** shows whether a group is in because you ticked it or because of a rule, and which rule.
 - The groups that are chosen stand on top, under **In the filter**; the rest is under **Other groups**. A new rule shows its groups there at
   once. A group that you tick yourself stays where it is until you search, change a rule or open the step again.
+- The line below the total, for example "3 ticked · 3 by a rule · 37 items", tells how the groups came in.
 
 The right column, **Custom rules**, adds groups by their name, for example every group that starts with `XX|`. The text below the field shows
 which groups match before you add the rule. New groups that match come along by themselves.
@@ -124,6 +125,10 @@ Selected channels, ready to move to a group of your own:
 Dragging a channel; the line shows where it lands:
 
 ![A line between two channels while dragging](./images/filter-wizard/07-step-4-drag.png)
+
+Dragging a channel from the provider on the left to a place in your list:
+
+![A line in the group My favourites while a channel is dragged from the left column](./images/filter-wizard/15-step-4-drag-from-provider.png)
 
 An automatic order for one group:
 
